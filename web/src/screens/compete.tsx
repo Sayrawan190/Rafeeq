@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
-import { Copy, Link, Send, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Copy, Link, Send, Trash2, UserPlus, X } from 'lucide-react'
 import { api, type Rival, type Standing, type Standings } from '../api'
 import { count, dayIndex, SURAHS } from '../lib'
 import { HoldButton, ItemList, Melt } from '../motion'
 import { keepShape, readShape } from '../shape'
 import { useStore } from '../store'
+import { Modal } from '../ui'
 import { inviteLink } from './invite'
 import { UsernameForm } from './username'
 
@@ -65,9 +66,8 @@ function Challenge({ rival }: { rival: Rival }) {
   )
 }
 
-function Invite() {
+function Invite({ link, setLink }: { link: string; setLink: (link: string) => void }) {
   const { toast } = useStore()
-  const [link, setLink] = useState('')
   const make = async () => { try { setLink(inviteLink((await api<{ token: string }>('POST', '/invites')).token)) } catch (e) { toast((e as Error).message) } }
   const copy = async () => { try { await navigator.clipboard.writeText(link); toast('نُسخ الرابط') } catch { toast('لم يُنسخ الرابط، انسخه يدوياً') } }
   if (!link) return <button className="btn-line invite-btn" onClick={make}><Link />ادعُ صاحبك برابط</button>
@@ -82,11 +82,21 @@ ${link}`
   )
 }
 
+/** Shown until there is someone to compete with. */
+const Nobody = ({ asked = [] }: { asked?: string[] }) => (
+  <section className="card"><p>لا منافسين عندك بعد. اضغط «أضف منافساً» بالأعلى، وادعُ صاحبك باسمه أو برابط.</p>
+    {asked.length > 0 && <p className="muted">بانتظار قبول: <span dir="ltr">{asked.map((n) => `@${n}`).join(', ')}</span></p>}</section>
+)
+
 export function Compete() {
   const { state, act, toast } = useStore()
   const [data, setData] = useState<Standings | null>(null)
   const [error, setError] = useState('')
   const [picked, setPicked] = useState('')
+  const [adding, setAdding] = useState(false)
+  // Kept here, so closing the sheet loses neither.
+  const typed = useRef('')
+  const [link, setLink] = useState('')
   const [bones] = useState(() => readShape()?.rivals)
   const load = () => { setError(''); api<Standings>('GET', '/rivals').then(setData, (e: Error) => setError(e.message)) }
   useEffect(() => {
@@ -103,24 +113,12 @@ export function Compete() {
     try { setData(await api<Standings>(method, `/rivals/${username}`)); return true } catch (e) { toast((e as Error).message); return false }
   }
   const rival = data?.rivals.find((r) => r.username === picked) ?? data?.rivals[0]
-  const adding = (now: Standings | null) => (
-    <section className="card add-rival">
-      <h2>أضف منافساً</h2>
-      <UsernameForm label="اسم المستخدم للمنافس" button="إرسال طلب" submit={async (name) => {
-        const next = await api<Standings>('PUT', `/rivals/${name}`)
-        setData(next)
-        if (next.rivals.some((r) => r.username === name)) setPicked(name); else toast('أُرسل الطلب')
-      }} />
-      <ItemList items={now?.outgoing ?? []} id={(name) => name}>{(name) => <div className="request"><span><b dir="ltr">@{name}</b><small>بانتظار القبول</small></span><button className="link-btn" onClick={() => send('DELETE', name)}>إلغاء</button></div>}</ItemList>
-      <Invite />
-      <p className="muted">اسمك الذي يضيفك به أصحابك: <b dir="ltr">@{state.user.username}</b></p>
-    </section>
-  )
   return (
     <>
-      <header className="page-head"><h1>تنافس</h1><p>«وَفِي ذَٰلِكَ فَلْيَتَنَافَسِ الْمُتَنَافِسُونَ»</p></header>
+      <header className="page-head with-btn"><div><h1>تنافس</h1><p>«وَفِي ذَٰلِكَ فَلْيَتَنَافَسِ الْمُتَنَافِسُونَ»</p></div>
+        <button className="btn-small with-icon" onClick={() => setAdding(true)}><UserPlus />أضف منافساً</button></header>
       {error && !data ? <section className="card retry"><p>{error}</p><button className="btn-small" onClick={load}>حاول مرة أخرى</button></section> : (
-        <Melt ready={!!data} bones={<>{bones && bones !== 'none' && <><Challenge rival={bones === 'new' ? BONE : { ...BONE, duel: { ...BONE.duel, last: BONE.duel } }} /><Versus me={BONE} rival={BONE} /><span className="remove-rival" /></>}{adding(null)}</>}>
+        <Melt ready={!!data} bones={bones && bones !== 'none' ? <><Challenge rival={bones === 'new' ? BONE : { ...BONE, duel: { ...BONE.duel, last: BONE.duel } }} /><Versus me={BONE} rival={BONE} /><span className="remove-rival" /></> : <Nobody />}>
           {data && <>
             {data.incoming.length > 0 && (
               <section className="card late-card">
@@ -135,14 +133,28 @@ export function Compete() {
             {data.rivals.length > 1 && (
               <div className="chips" role="group" aria-label="المنافسون">{data.rivals.map((r) => <button key={r.username} aria-pressed={r === rival} onClick={() => setPicked(r.username)}>{r.name}</button>)}</div>
             )}
-            {rival && <>
+            {rival ? <>
               <Challenge rival={rival} />
               <Versus me={data.me} rival={rival} />
               <HoldButton key={rival.username} className="remove-rival" ask={`حذف ${rival.name} من القائمة ومحو سجل تحدياتكما؟`} onConfirm={() => send('DELETE', rival.username)}><Trash2 />اضغط مطولاً لحذف {rival.name} وسجل تحدياتكما</HoldButton>
-            </>}
-            {adding(data)}
+            </> : <Nobody asked={data.outgoing} />}
           </>}
         </Melt>
+      )}
+      {adding && (
+        <Modal kind="sheet" label="أضف منافساً" onClose={() => setAdding(false)}>
+          <span className="grab" />
+          <header className="sheet-head"><h2><UserPlus strokeWidth={1.6} />أضف منافساً</h2><div className="sheet-close"><button aria-label="إغلاق" onClick={() => setAdding(false)}><X strokeWidth={3} /></button></div></header>
+          <UsernameForm label="اسم المستخدم للمنافس" button="إرسال طلب" draft={typed} submit={async (name) => {
+            const next = await api<Standings>('PUT', `/rivals/${name}`)
+            setData(next)
+            // They had asked already, so it starts at once.
+            if (next.rivals.some((r) => r.username === name)) { setPicked(name); setAdding(false) } else toast('أُرسل الطلب')
+          }} />
+          {data && <div className="asked"><ItemList items={data.outgoing} id={(name) => name}>{(name) => <div className="request"><span><b dir="ltr">@{name}</b><small>بانتظار القبول</small></span><button className="link-btn" onClick={() => send('DELETE', name)}>إلغاء</button></div>}</ItemList></div>}
+          <Invite link={link} setLink={setLink} />
+          <p className="muted">اسمك الذي يضيفك به أصحابك: <b dir="ltr">@{state.user.username}</b></p>
+        </Modal>
       )}
     </>
   )

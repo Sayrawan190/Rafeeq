@@ -25,8 +25,9 @@ export function UsernameRules({ typed }: { typed: string }) {
   return <ul className="rules">{rules.map(([text, ok, broken]) => <li key={text} data-ok={ok || undefined} data-bad={(!ok && broken) || undefined}><i><Check strokeWidth={4} /></i>{text}<span className="sr-only">{ok ? '، تحقق' : '، لم يتحقق'}</span></li>)}</ul>
 }
 
-export function UsernameForm({ label, button, submit, rules, children }: { label: string; button: string; submit: (name: string) => Promise<void>; rules?: boolean; children?: ReactNode }) {
-  const [typed, setTyped] = useState('')
+export function UsernameForm({ label, button, submit, rules, draft, children }: { label: string; button: string; submit: (name: string) => Promise<void>; rules?: boolean; /** Outlives the form, so closing its sheet keeps what was typed. */ draft?: { current: string }; children?: ReactNode }) {
+  const [typed, show] = useState(draft?.current ?? '')
+  const setTyped = (v: string) => { show(v); if (draft) draft.current = v }
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const send = async (e: FormEvent) => {

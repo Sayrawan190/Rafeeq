@@ -17,12 +17,14 @@ export const parseDay = (s: string) => { const [y, m, d] = s.split('-').map(Numb
 export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
 export const daysSince = (s: string) => Math.round((parseDay(isoDay()).getTime() - parseDay(s).getTime()) / 864e5)
 export const dayIndex = (d = new Date()) => (d.getDay() + 1) % 7
+export const weekStart = (d = new Date()) => addDays(d, -dayIndex(d))
 
 const LOCALE = 'ar-EG-u-nu-latn'
 export const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString(LOCALE, o)
 export const fmtDay = (s: string) => fmt(parseDay(s), { day: 'numeric', month: 'long' })
+export const fmtFull = (s: string) => fmt(parseDay(s), { weekday: 'long', day: 'numeric', month: 'long' })
 export const hijri = () => new Date().toLocaleDateString('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' })
-export function weekRange(a = addDays(new Date(), -dayIndex())) {
+export function weekRange(a = weekStart()) {
   const b = addDays(a, 6)
   const month = (d: Date) => fmt(d, { month: 'long' })
   return a.getMonth() === b.getMonth() ? `${a.getDate()}-${b.getDate()} ${month(a)}` : `${a.getDate()} ${month(a)} - ${b.getDate()} ${month(b)}`

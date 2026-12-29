@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import Fastify from 'fastify'
@@ -6,8 +5,12 @@ import cookie from '@fastify/cookie'
 import compress from '@fastify/compress'
 import rateLimit from '@fastify/rate-limit'
 import statics from '@fastify/static'
+import { adminRoutes } from './admin.js'
 import { COUNTS, PAIRS, POINTS, weekOf } from './duel.js'
+import { cleanPlace, createErrorLog, describeDevice } from './errors.js'
+import { DUE } from './tasks.js'
 import { createNotifier, isPushService, isTimeZone, TYPES } from './notify.js'
+import { background, body, fail, hashToken, int, isDate, newToken, params, str } from './util.js'
 
 const SURAHS = JSON.parse(fs.readFileSync(new URL('../shared/surahs.json', import.meta.url), 'utf8'))
 const AYAT = JSON.parse(fs.readFileSync(new URL('../shared/ayat.json', import.meta.url), 'utf8'))
@@ -19,18 +22,11 @@ const MAX_RIVALS = 20
 const INVITE_DAYS = 7
 const MAX_DEVICES = 10
 
-const newToken = () => randomBytes(32).toString('base64url')
-const hashToken = (t) => createHash('sha256').update(t).digest('hex')
-const fail = (status, message) => Object.assign(new Error(message), { statusCode: status, expose: true })
-const isDate = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s
-
-const str = (min, max) => ({ type: 'string', minLength: min, maxLength: max })
-const int = (minimum, maximum) => ({ type: 'integer', minimum, maximum })
-const body = (properties, required = Object.keys(properties)) => ({ body: { type: 'object', properties, required, additionalProperties: false } })
-const params = (properties) => ({ params: { type: 'object', properties, required: Object.keys(properties) } })
 const uuid = { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }
 const username = { type: 'string', pattern: '^[A-Za-z0-9_]{3,20}$' }
 const status = { enum: ['none', 'learning', 'memorized', 'mastered'] }
+/** Width and height of the window, and whether it is used by touch. */
+const screen = { type: 'string', pattern: '^[0-9]{1,5}x[0-9]{1,5}( touch)?$' }
 
 const STATE = `select json_build_object(
   'user', (select json_build_object('name', name, 'username', username, 'onboarded', onboarded, 'email', email, 'phone', phone, 'theme', theme, 'goal', weekly_goal, 'lastPage', last_page, 'notifyOff', notify_off, 'remindHour', remind_hour) from users where id = $1),
@@ -41,8 +37,8 @@ const STATE = `select json_build_object(
     left join (select surah, max(day) last, count(*)::int n from reviews where user_id = $1 group by surah) r on r.surah = s
     where p.surah is not null or r.surah is not null),
   'tasks', (select coalesce(json_agg(json_build_object('id', t.id, 'kind', t.kind, 'surah', t.surah, 'from', t.from_page, 'to', t.to_page, 'day', t.day,
-      'done', d.task_id is not null) order by t.day, t.created_at), '[]')
-    from tasks t left join task_done d on d.task_id = t.id and d.week = $2 where t.user_id = $1 and t.deleted_at is null),
+      'date', $2::date + t.day, 'repeats', t.repeats, 'done', d.task_id is not null) order by t.day, t.created_at), '[]')
+    from tasks t left join task_done d on d.task_id = t.id and d.week = $2 where t.user_id = $1 and t.deleted_at is null and ${DUE('$2::date + t.day')}),
   'activity', (select coalesce(json_agg(day order by day), '[]') from (
       select day from reviews where user_id = $1
       union select d.day from task_done d join tasks t on t.id = d.task_id where t.user_id = $1) a),
@@ -55,7 +51,7 @@ const STATE = `select json_build_object(
 const STANDINGS = `select u.username, u.name, u.last_page as "lastPage",
   (select coalesce(json_agg(json_build_object('surah', surah, 'status', status, 'from', from_ayah, 'to', to_ayah)), '[]') from progress where user_id = u.id and (status in ('memorized', 'mastered') or to_ayah is not null)) as held,
   (select json_build_object('done', count(d.task_id), 'total', count(*)) from tasks t left join task_done d on d.task_id = t.id and d.week = $2
-    where t.user_id = u.id and t.deleted_at is null and t.day = $3::date - $2::date) as ward,
+    where t.user_id = u.id and t.deleted_at is null and t.day = $3::date - $2::date and ${DUE('$3::date')}) as ward,
   (select json_build_object('today', coalesce(sum(t.to_page - t.from_page + 1) filter (where d.day = $3), 0), 'week', coalesce(sum(t.to_page - t.from_page + 1), 0))
     from task_done d join tasks t on t.id = d.task_id where t.user_id = u.id and d.week = $2) as pages,
   (select count(distinct surah)::int from reviews where user_id = u.id and day = $3) as "reviewedToday",
@@ -94,10 +90,14 @@ function standing({ held, activity, weeks, ...rest }, today) {
   return { ...rest, streak, surahs: held.filter((h) => !h.to).length, mastered: held.filter((h) => h.status === 'mastered').length, heldPages: held.reduce((a, h) => a + (h.to ? partPages(h) : SURAHS[h.surah - 1].pages), 0) }
 }
 
-export async function buildApp({ db, google, appUrl = null, secureCookie = true, trustProxy = false, logger = false, authLimit = 10, push = { publicKey: '', send: async () => {} } }) {
-  const notifier = createNotifier({ db, send: push.send })
+export async function buildApp({ db, google, appUrl = null, secureCookie = true, trustProxy = false, logger = false, authLimit = 10, adminPassword = '', adminLimit = 8, push = { publicKey: '', send: async () => {} } }) {
+  const bg = background()
+  const log = createErrorLog({ db, bg, dist: DIST })
+  const report = (place, e) => log.add({ source: 'server', place, message: e.message, detail: e.stack, status: e.statusCode ?? null })
+  const notifier = createNotifier({ db, send: push.send, report })
   const app = Fastify({ logger, trustProxy, bodyLimit: 64 * 1024 })
   app.decorate('notifier', notifier)
+  app.decorate('settled', async () => { await notifier.settled(); await bg.settled() })
   await app.register(cookie)
   await app.register(compress)
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute', allowList: (req) => !req.url.startsWith('/api/'), errorResponseBuilder: () => fail(429, 'محاولات كثيرة، انتظر دقيقة ثم حاول من جديد') })
@@ -118,7 +118,11 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
   app.setErrorHandler((e, req, reply) => {
     if (e.validation) return reply.code(400).send({ error: 'بيانات غير صحيحة' })
     const code = e.statusCode ?? 500
-    if (code >= 500) { req.log.error(e); if (!logger) console.error(e) }
+    if (code >= 500 && !e.expose) {
+      req.log.error(e)
+      if (!logger) console.error(e)
+      log.add({ source: 'server', place: `${req.method} ${req.routeOptions.url ?? cleanPlace(req.url)}`, message: e.message, detail: e.stack, status: code, userId: req.userId, device: describeDevice(req.headers['user-agent']) })
+    }
     reply.code(code).send({ error: e.expose ? e.message : code < 500 ? 'طلب غير صحيح' : 'حدث خطأ في الخادم، حاول مرة أخرى' })
   })
 
@@ -129,7 +133,19 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
     reply.setCookie(COOKIE, token, { ...cookieOpts, maxAge: SESSION_DAYS * 86400 })
   }
   const state = async (userId, today) => (await db.query(STATE, [userId, weekOf(today)])).rows[0].state
+  const signedIn = async (req) => {
+    const token = req.cookies[COOKIE]
+    return token ? (await db.query('select user_id from sessions where token_hash = $1 and expires_at > now()', [hashToken(token)])).rows[0]?.user_id : undefined
+  }
   app.get('/api/health', async () => { await db.query('select 1'); return { ok: true } })
+
+  // Errors from the browser. Open to people who are not signed in, because signing in can fail too.
+  app.post('/api/errors', { schema: body({ message: str(1, 500), stack: str(0, 8000), path: str(0, 300), screen }), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+    const { message, stack, path, screen } = req.body
+    log.add({ source: 'app', message, detail: stack, place: cleanPlace(path), userId: await signedIn(req), device: describeDevice(req.headers['user-agent'], screen) })
+    return { ok: true }
+  })
+  await app.register(adminRoutes, { prefix: '/api/admin', db, password: adminPassword.trim(), cookieOpts: { httpOnly: true, secure: secureCookie }, limit: adminLimit })
 
   app.post('/api/auth/logout', async (req, reply) => {
     const token = req.cookies[COOKIE]
@@ -163,6 +179,7 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
       return reply.redirect('/home')
     } catch (e) {
       console.error('google sign-in failed:', e.message)
+      log.add({ source: 'server', place: 'الدخول بحساب Google', message: e.message, detail: e.stack, device: describeDevice(req.headers['user-agent']) })
       return reply.redirect('/?error=google')
     }
   })
@@ -170,16 +187,26 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
   // Everything below needs a session. Each write answers with the fresh state.
   await app.register(async (api) => {
     api.addHook('preHandler', async (req) => {
-      const token = req.cookies[COOKIE]
-      const { rows: [s] } = token ? await db.query('select user_id from sessions where token_hash = $1 and expires_at > now()', [hashToken(token)]) : { rows: [] }
-      if (!s) throw fail(401, 'سجّل الدخول أولاً')
-      req.userId = s.user_id
+      const id = await signedIn(req)
+      if (!id) throw fail(401, 'سجّل الدخول أولاً')
+      req.userId = id
     })
     const fresh = (req) => state(req.userId, req.today)
 
-    api.get('/state', fresh)
+    // Asked for once each time the app is opened.
+    api.get('/state', async (req) => {
+      bg.run(() => db.query('insert into visits (user_id, day) values ($1, $2) on conflict do nothing', [req.userId, req.today]))
+      return fresh(req)
+    })
 
-    // What happened on each day of a range: finished and missed tasks, reviews, surahs completed.
+    api.post('/feedback', { schema: body({ kind: { enum: ['complaint', 'idea'] }, body: str(1, 2000), screen }), config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } }, async (req) => {
+      const { kind, body, screen } = req.body
+      if (!body.trim()) throw fail(400, 'اكتب رسالتك أولاً')
+      await db.query('insert into feedback (user_id, kind, body, device) values ($1, $2, $3, $4)', [req.userId, kind, body.trim(), describeDevice(req.headers['user-agent'], screen)])
+      return { ok: true }
+    })
+
+    // What happened on each day of a range: finished and missed tasks, reviews, surahs completed. From today on, also what is planned.
     api.get('/history', { schema: { querystring: { type: 'object', properties: { from: str(10, 10), to: str(10, 10) }, required: ['from', 'to'] } } }, async (req) => {
       const { from, to } = req.query
       if (!isDate(from) || !isDate(to) || from > to || Date.parse(to) - Date.parse(from) > 45 * 864e5) throw fail(400, 'تاريخ غير صحيح')
@@ -189,8 +216,13 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
         union all
         select w.week + t.day, 5, t.surah, json_build_object('day', w.week + t.day, 'type', 'missed', 'surah', t.surah, 'kind', t.kind, 'from', t.from_page, 'to', t.to_page)
           from tasks t cross join (select $4::date + 7 * n as week from generate_series(0, 7) n) w
-          where t.user_id = $1 and w.week + t.day between $2::date and $3::date and w.week + t.day < $5::date
+          where t.user_id = $1 and w.week + t.day between $2::date and $3::date and w.week + t.day < $5::date and ${DUE('w.week + t.day')}
             and w.week + t.day >= t.created_at::date and (t.deleted_at is null or t.deleted_at::date > w.week + t.day)
+            and not exists (select 1 from task_done d where d.task_id = t.id and d.week = w.week)
+        union all
+        select w.week + t.day, 0, t.surah, json_build_object('day', w.week + t.day, 'type', 'planned', 'surah', t.surah, 'kind', t.kind, 'from', t.from_page, 'to', t.to_page, 'id', t.id, 'repeats', t.repeats)
+          from tasks t cross join (select $4::date + 7 * n as week from generate_series(0, 7) n) w
+          where t.user_id = $1 and t.deleted_at is null and w.week + t.day between $2::date and $3::date and w.week + t.day >= $5::date and ${DUE('w.week + t.day')}
             and not exists (select 1 from task_done d where d.task_id = t.id and d.week = w.week)
         union all
         select day, 2, surah, json_build_object('day', day, 'type', 'review', 'surah', surah, 'times', count(*))
@@ -340,38 +372,42 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
       return fresh(req)
     })
 
-    api.post('/tasks', { schema: body({ kind: { enum: ['hifz', 'tathbit', 'review'] }, surah: int(1, 114), from: int(1, 604), to: int(1, 604), day: int(0, 6) }) }, async (req) => {
+    /** Checks a chosen day: from this week on, up to about a year ahead. */
+    const checkDay = (req, date) => { if (!isDate(date) || date < weekOf(req.today) || Date.parse(date) - Date.parse(req.today) > 400 * 864e5) throw fail(400, 'تاريخ غير صحيح') }
+    /** Puts a task on a day, unless the same one is already due then. Runs in a transaction, one at a time per user, so two quick taps cannot both pass. */
+    const place = async (c, req, { kind, surah, from, to, date, repeats }) => {
+      await c.query('select 1 from users where id = $1 for update', [req.userId])
+      const week = weekOf(date), later = week > weekOf(req.today)
+      const { rows: [t] } = await c.query(`insert into tasks (user_id, kind, surah, from_page, to_page, day, repeats, starts, created_at)
+        select $1::uuid, $2::text, $3::int, $4::int, $5::int, $6::int, $7::boolean, $8::date, clock_timestamp()
+        where not exists (select 1 from tasks t where t.user_id = $1 and t.kind = $2 and t.surah = $3 and t.from_page = $4 and t.to_page = $5 and t.day = $6 and t.deleted_at is null
+          and ((t.repeats and $7) or ${DUE('$9::date')})) returning id`,
+      [req.userId, kind, surah, from, to, (Date.parse(date) - Date.parse(week)) / 864e5, repeats, repeats && !later ? null : date, date])
+      if (!t) throw fail(409, 'هذه المهمة موجودة في جدولك لنفس اليوم')
+      return t.id
+    }
+
+    api.post('/tasks', { schema: body({ kind: { enum: ['hifz', 'tathbit', 'review'] }, surah: int(1, 114), from: int(1, 604), to: int(1, 604), date: str(10, 10), repeats: { type: 'boolean' } }) }, async (req) => {
       const t = req.body
       const s = SURAHS[t.surah - 1]
       if (t.from > t.to || t.from < s.start || t.to > s.end) throw fail(400, `سورة ${s.name} من صفحة ${s.start} الى صفحة ${s.end}`)
-      await db.tx(async (c) => {
-        // One at a time per user, so two quick taps cannot both pass the check.
-        await c.query('select 1 from users where id = $1 for update', [req.userId])
-        const { rows } = await c.query(`insert into tasks (user_id, kind, surah, from_page, to_page, day) select $1::uuid, $2::text, $3::int, $4::int, $5::int, $6::int
-          where not exists (select 1 from tasks where user_id = $1 and kind = $2 and surah = $3 and from_page = $4 and to_page = $5 and day = $6 and deleted_at is null) returning id`,
-        [req.userId, t.kind, t.surah, t.from, t.to, t.day])
-        if (!rows.length) throw fail(409, 'هذه المهمة موجودة في جدولك لنفس اليوم')
-      })
+      checkDay(req, t.date)
+      await db.tx((c) => place(c, req, t))
       return fresh(req)
     })
 
-    // Moves tasks to another day of the week, all or none. Each one is closed and opened again under a new id,
-    // so past days keep what was planned on them. This week's tick goes along.
-    api.put('/tasks/move', { schema: body({ ids: { type: 'array', items: uuid, minItems: 1, maxItems: 100, uniqueItems: true }, day: int(0, 6) }) }, async (req) => {
-      const { ids, day } = req.body, week = weekOf(req.today)
+    // Moves a task to another day. It is closed and opened again under a new id, so past days keep what was planned on them.
+    // This week's tick goes along, as long as the new day is in this week.
+    api.put('/tasks/:id/move', { schema: { ...params({ id: uuid }), ...body({ date: str(10, 10) }) } }, async (req) => {
+      const { id } = req.params, { date } = req.body, week = weekOf(req.today)
+      checkDay(req, date)
       await db.tx(async (c) => {
-        await c.query('select 1 from users where id = $1 for update', [req.userId])
-        const { rows } = await c.query('select id, day from tasks where id = any($1::uuid[]) and user_id = $2 and deleted_at is null order by day, created_at', [ids, req.userId])
-        if (rows.length !== ids.length) throw fail(404, 'المهمة غير موجودة')
-        for (const { id } of rows.filter((t) => t.day !== day)) {
-          const { rows: [moved] } = await c.query(`insert into tasks (user_id, kind, surah, from_page, to_page, day, created_at)
-            select user_id, kind, surah, from_page, to_page, $2::int, clock_timestamp() from tasks t where id = $1
-              and not exists (select 1 from tasks x where x.user_id = t.user_id and x.kind = t.kind and x.surah = t.surah and x.from_page = t.from_page and x.to_page = t.to_page and x.day = $2 and x.deleted_at is null) returning id`, [id, day])
-          if (!moved) throw fail(409, ids.length > 1 ? 'إحدى هذه المهام موجودة في ذلك اليوم' : 'هذه المهمة موجودة في ذلك اليوم')
-          await c.query('update tasks set deleted_at = now() where id = $1', [id])
-          await c.query('update task_done set task_id = $2 where task_id = $1 and week = $3', [id, moved.id, week])
-          await c.query('update reviews set task_id = $2 where task_id = $1 and week = $3', [id, moved.id, week])
-        }
+        const { rows: [t] } = await c.query('update tasks set deleted_at = now() where id = $1 and user_id = $2 and deleted_at is null returning kind, surah, from_page as "from", to_page as "to", repeats', [id, req.userId])
+        if (!t) throw fail(404, 'المهمة غير موجودة')
+        const moved = await place(c, req, { ...t, date })
+        if (weekOf(date) !== week) return
+        await c.query('update task_done set task_id = $2 where task_id = $1 and week = $3', [id, moved, week])
+        await c.query('update reviews set task_id = $2 where task_id = $1 and week = $3', [id, moved, week])
       })
       return fresh(req)
     })
@@ -435,6 +471,8 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
   if (fs.existsSync(DIST)) {
     await app.register(statics, {
       root: DIST, cacheControl: false,
+      // Kept beside the build for errors.js, not for visitors.
+      allowedPath: (name) => !name.endsWith('.map'),
       setHeaders: (reply, file) => {
         const f = file.replaceAll('\\', '/')
         reply.header('Cache-Control', f.includes('/assets/') ? 'public, max-age=31536000, immutable' : f.includes('/quran/') ? 'public, max-age=604800' : 'no-cache')

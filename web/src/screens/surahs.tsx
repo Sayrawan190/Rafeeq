@@ -31,11 +31,13 @@ export function Surahs() {
   return (
     <>
       <header className="page-head"><h1>السور</h1><p>اضغط على السورة لقراءتها، وعلى النقاط لتحديد حفظك</p></header>
-      <label className="field search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث باسم السورة او رقمها" aria-label="بحث" /></label>
-      <div className="chips">
-        {FILTERS.map(([k, label]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} <small>{SURAHS.filter((s) => match(s.n, k)).length}</small></button>)}
+      <div className="tools">
+        <label className="field search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث باسم السورة او رقمها" aria-label="بحث" /></label>
+        <div className="chips">
+          {FILTERS.map(([k, label]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} <small>{SURAHS.filter((s) => match(s.n, k)).length}</small></button>)}
+        </div>
+        <Select label="الجزء" value={juz} onChange={setJuz} options={Array.from({ length: 31 }, (_, i) => ({ value: i, label: i ? `الجزء ${i}` : 'كل الأجزاء' }))} />
       </div>
-      <Select label="الجزء" value={juz} onChange={setJuz} options={Array.from({ length: 31 }, (_, i) => ({ value: i, label: i ? `الجزء ${i}` : 'كل الأجزاء' }))} />
       {juz > 0 && begins.length > 0 && (
         <div className="bulk"><span>السور التي تبدأ في الجزء {juz}:</span>
           <button onClick={() => bulk('memorized')}>محفوظة</button><button onClick={() => bulk('mastered')}>مثبتة</button><HoldButton ask={`مسح حفظ سور الجزء ${juz}؟`} onConfirm={() => bulk('none')}>مسح</HoldButton></div>
@@ -85,7 +87,7 @@ function Part({ n }: { n: number }) {
 }
 
 export function SurahSheet({ n, onClose }: { n: number; onClose: () => void }) {
-  const { d, act, toast, planFor } = useStore()
+  const { d, act, toast, openAdd } = useStore()
   const s = SURAHS[n - 1], p = d.of(n)
   const [note, setNote] = useState(p.note)
   const pending = useRef<string | null>(null)
@@ -118,7 +120,7 @@ export function SurahSheet({ n, onClose }: { n: number; onClose: () => void }) {
       <NoteField label="المتشابهات وملاحظات الأخطاء" value={note} placeholder="مثال: الآية 12 تشتبه مع ..." onChange={(v) => { pending.current = v; setNote(v) }} onFull={() => toast('وصلت الملاحظة إلى أقصى طول')} />
       <div className="two">
         <button className="btn-line" onClick={() => { onClose(); go(`/read/${s.start}`) }}>اقرأ السورة</button>
-        <button className="btn-line" onClick={() => { planFor(n); onClose(); go('/schedule') }}>أضفها إلى جدولي</button>
+        <button className="btn-line" onClick={() => { onClose(); openAdd({ surah: n }) }}>أضفها إلى جدولي</button>
       </div>
     </Modal>
   )

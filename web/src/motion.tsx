@@ -5,7 +5,7 @@ import { Check } from 'lucide-react'
 
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 /** Settles with one small overshoot. */
-export const SPRING = CSS.supports('transition-timing-function', 'linear(0, 1)') ? 'linear(0, .36 10%, .8 22%, 1.04 34%, 1.07 43%, 1.03 56%, .99 70%, 1)' : 'cubic-bezier(.2, 1.3, .4, 1)'
+const SPRING = CSS.supports('transition-timing-function', 'linear(0, 1)') ? 'linear(0, .36 10%, .8 22%, 1.04 34%, 1.07 43%, 1.03 56%, .99 70%, 1)' : 'cubic-bezier(.2, 1.3, .4, 1)'
 
 /** Steps as dots. Finished ones are joined by a line that draws itself. `next` also draws it to the step in progress. */
 export function Trail({ total, done, next, label }: { total: number; done: number; next?: boolean; label: string }) {
@@ -171,7 +171,7 @@ function elastic(content: HTMLElement, box?: HTMLElement) {
   const host = box ?? content, scroller = box ?? document.scrollingElement!
   const atEnd = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
   // Lists and dialogs inside the page look after themselves.
-  const ours = (e: Event) => { const inner = (e.target as Element).closest('dialog, [role=listbox], [data-grab]'); return !inner || !host.contains(inner) }
+  const ours = (e: Event) => { const inner = (e.target as Element).closest('dialog, [role=listbox]'); return !inner || !host.contains(inner) }
   let from: { x: number; y: number } | null = null, pull = 0, turned = 0, timer = 0
   const set = (distance: number) => { pull = distance > 0 ? 90 * (1 - Math.exp(-distance / 220)) : 0; content.style.translate = pull ? `0 ${-pull}px` : '' }
   const release = () => {

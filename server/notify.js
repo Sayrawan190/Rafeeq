@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { generateVAPIDKeys, sendNotification } from 'web-push'
 import { SCORES, weekOf, WORTH } from './duel.js'
+import { DUE } from './tasks.js'
 
 const SURAHS = JSON.parse(fs.readFileSync(new URL('../shared/surahs.json', import.meta.url), 'utf8'))
 const KIND = { hifz: 'حفظ', tathbit: 'تثبيت', review: 'مراجعة' }
@@ -38,11 +39,11 @@ export const webPush = (keys, subject) => (sub, message) => sendNotification(sub
 
 const join = (names) => names.length <= 3 ? names.join(' و') : `${names.slice(0, 2).join(' و')} و${names.length - 2} غيرها`
 
-export function createNotifier({ db, send }) {
+export function createNotifier({ db, send, report = () => {} }) {
   const running = new Set()
   /** Runs in the background: a notification never delays or breaks an answer. */
   const later = (work) => {
-    const p = work().catch((e) => console.error('notification failed:', e.message)).finally(() => running.delete(p))
+    const p = work().catch((e) => { console.error('notification failed:', e.message); report('إشعار', e) }).finally(() => running.delete(p))
     running.add(p)
   }
 
@@ -51,7 +52,7 @@ export function createNotifier({ db, send }) {
       try { await send({ endpoint, keys: { p256dh, auth } }, message) } catch (e) {
         // The browser dropped this subscription.
         if (e.statusCode === 404 || e.statusCode === 410) await db.query('delete from push_subs where endpoint = $1', [endpoint])
-        else console.error('push refused:', e.statusCode ?? e.message)
+        else { console.error('push refused:', e.statusCode ?? e.message); report('إرسال إشعار', e) }
       }
     }))
   }
@@ -67,7 +68,7 @@ export function createNotifier({ db, send }) {
   async function ward(user, day) {
     const week = weekOf(day)
     const { rows } = await db.query(`select t.kind, t.surah, d.task_id is not null as done from tasks t left join task_done d on d.task_id = t.id and d.week = $2
-      where t.user_id = $1 and t.deleted_at is null and t.day = $3::date - $2::date order by t.created_at`, [user, week, day])
+      where t.user_id = $1 and t.deleted_at is null and t.day = $3::date - $2::date and ${DUE('$3::date')} order by t.created_at`, [user, week, day])
     const left = rows.filter((t) => !t.done)
     if (left.length) await notify(user, 'ward', `ward:${day}`, { title: rows.length === left.length ? 'وردك اليوم ينتظرك' : `بقي لك ${left.length} من ${rows.length} في ورد اليوم`, body: join(left.map((t) => `${KIND[t.kind]} سورة ${SURAHS[t.surah - 1].name}`)), url: '/home' })
   }
@@ -113,7 +114,7 @@ export function createNotifier({ db, send }) {
           const { day, hour } = localTime(now, u.tz)
           if (hour >= u.remind_hour && hour <= u.remind_hour + LATE_HOURS) { await ward(u.id, day); await review(u.id, day) }
           if (day === weekOf(day) && hour >= RESULT_HOUR && hour <= RESULT_HOUR + LATE_HOURS) await result(u.id, day)
-        } catch (e) { console.error('reminder failed:', e.message) }
+        } catch (e) { console.error('reminder failed:', e.message); report('تذكير', e) }
       }
     },
     settled: async () => { while (running.size) await Promise.all(running) },

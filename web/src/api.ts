@@ -6,10 +6,12 @@ export type Kind = 'hifz' | 'tathbit' | 'review'
 export type NotifyType = 'ward' | 'review' | 'rival' | 'duel' | 'lead'
 /** `from` and `to`: the ayat memorized so far of a surah in progress. `before`: memorized before using the app, so `heldAt` is only the day it was added. */
 export interface Progress { surah: number; status: Status; heldAt: string | null; before: boolean; from: number | null; to: number | null; masteredAt: string | null; note: string; lastReview: string | null; reviews: number }
-export interface Task { id: string; kind: Kind; surah: number; from: number; to: number; day: number; done: boolean }
+/** A task as it falls in one week, on `date`. `repeats`: every week, otherwise on that date only. */
+export interface Task { id: string; kind: Kind; surah: number; from: number; to: number; day: number; date: string; repeats: boolean; done: boolean }
 export interface State {
   user: { name: string; username: string | null; onboarded: boolean; email: string; phone: string; theme: 'light' | 'dark'; goal: number; lastPage: number | null; notifyOff: NotifyType[]; remindHour: number }
   progress: Progress[]
+  /** This week's. Later ones come from /history. */
   tasks: Task[]
   activity: string[]
   bookmarks: number[]

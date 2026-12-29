@@ -7,6 +7,7 @@ import { useStore } from '../store'
 import { applyTheme, spread, type Theme } from '../theme'
 import { Modal } from '../ui'
 import { InstallButton, NotifyButton } from './device'
+import { FeedbackButton } from './feedback'
 import { readUsername, UsernameRules } from './username'
 
 export function Profile({ onClose, onLogout }: { onClose: () => void; onLogout: () => void }) {
@@ -60,6 +61,7 @@ export function Profile({ onClose, onLogout }: { onClose: () => void; onLogout: 
       </div>
       <InstallButton />
       <NotifyButton />
+      <FeedbackButton />
       <button className="drawer-link" onClick={async () => { await disablePush().catch(() => {}); try { await api('POST', '/auth/logout'); onLogout() } catch (e) { toast((e as Error).message) } }}><LogOut />تسجيل الخروج</button>
       <p className="credit">نص القرآن الكريم من <a href="https://tanzil.net" target="_blank" rel="noreferrer">مشروع تنزيل</a>، وتقسيم الصفحات والأسطر على مصحف المدينة.</p>
     </Modal>

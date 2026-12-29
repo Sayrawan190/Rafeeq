@@ -46,7 +46,7 @@ export function Modal({ kind, label, onClose, children }: { kind: 'sheet' | 'dra
     return () => { d.close(); page.overflow = before }
   }, [])
   return (
-    <dialog ref={ref} className={kind} aria-label={label} onCancel={(e) => { e.preventDefault(); onClose() }}
+    <dialog ref={ref} className={kind} aria-label={label} onCancel={(e) => { e.preventDefault(); if (e.target === e.currentTarget) onClose() /* not for one opened over this */ }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="modal-body">{children}</div>
     </dialog>
@@ -77,14 +77,17 @@ export function Select({ label, value, options, onChange, className = '' }: { la
   const list = useRef<HTMLUListElement>(null)
   const typed = useRef({ text: '', at: 0 })
   const [open, setOpen] = useState(false)
-  const [up, setUp] = useState(false)
+  const [place, setPlace] = useState({ up: false, room: 304 })
   const [active, setActive] = useState(0)
   const selected = Math.max(0, options.findIndex((o) => o.value === value))
 
   const show = () => {
     const r = root.current!.getBoundingClientRect()
-    const below = innerHeight - r.bottom - 100 // the tab bar covers the bottom
-    setUp(below < 312 && r.top > below)
+    const sheet = root.current!.closest('dialog')?.getBoundingClientRect()
+    const below = (sheet ? Math.min(sheet.bottom, innerHeight) : innerHeight - 92) - r.bottom - 8 // the tab bar covers the bottom of a page
+    const above = r.top - (sheet ? sheet.top : 76) - 8
+    const up = below < 304 && above > below
+    setPlace({ up, room: Math.min(304, Math.max(140, up ? above : below)) })
     setActive(selected)
     setOpen(true)
   }
@@ -129,7 +132,7 @@ export function Select({ label, value, options, onChange, className = '' }: { la
         <span>{options[selected].label}</span><Updown />
       </button>
       {open && (
-        <ul ref={list} id={`${id}l`} role="listbox" aria-label={label} className={up ? 'up' : ''}>
+        <ul ref={list} id={`${id}l`} role="listbox" aria-label={label} className={place.up ? 'up' : ''} style={{ maxHeight: place.room }}>
           {options.map((o, i) => (
             <li key={o.value} id={`${id}-${i}`} role="option" aria-selected={i === selected} data-active={i === active || undefined}
               onPointerMove={() => { if (i !== active) setActive(i) }} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>{o.label}</li>

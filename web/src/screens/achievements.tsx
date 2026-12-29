@@ -82,34 +82,37 @@ export function Achievements() {
         <div><b>{d.wins.filter((w) => w.kind === 'tathbit').length}</b><span>سور مثبتة</span></div>
         <div className="gold"><b>{d.juz.filter((f) => f > 0.999).length}</b><span>أجزاء كاملة</span></div>
       </div>
-      <section className="card">
-        <header className="card-head"><h2>متى تختم الحفظ؟</h2></header>
-        <Stepper label="صفحات أسبوعياً" value={goal} min={1} max={200} onChange={(n) => act('PATCH', '/me', { goal: n })} />
-        <p className="finish">{left < 0.5 ? 'أتممت حفظ القرآن كاملاً، بارك الله لك.' : <>بقي لك {count(Math.round(left), 'صفحة', 'صفحتان', 'صفحات', 'صفحة')}، فتختم بإذن الله في <b>{fmt(addDays(new Date(), weeks * 7), { month: 'long', year: 'numeric' })}</b>.</>}</p>
-      </section>
-      <section className="card">
-        <header className="card-head"><h2>صحة المراجعة</h2></header>
-        <div className="bar tall"><i style={{ width: `${(fresh / total) * 100}%` }} /><i className="mid" style={{ width: `${(mid / total) * 100}%` }} /><i className="old" style={{ width: `${(old / total) * 100}%` }} /></div>
-        <ul className="legend"><li>خلال أسبوع: {fresh}</li><li className="mid">أسبوع إلى أسبوعين: {mid}</li><li className="old">أسبوعان فأكثر: {old}</li></ul>
-      </section>
-      <section className="card">
-        <header className="card-head"><h2>أيام العمل</h2><span className="tag">آخر 4 أسابيع</span></header>
-        <div className="heat">{Array.from({ length: 28 }, (_, i) => { const day = isoDay(addDays(new Date(), i - 27)); return <i key={day} data-on={d.active.has(day) || undefined} title={fmtDay(day)} /> })}</div>
-        <p className="muted">يُحتسب اليوم إذا راجعت سورة أو أنجزت مهمة. الأيام المتتالية: {d.streak}</p>
-      </section>
-      <Log />
-      {top.length > 0 && <section className="card"><header className="card-head"><h2>أكثر السور مراجعة</h2></header>
-        {top.map((s) => <button className="win plain" key={s.n} onClick={() => openSurah(s.n)}><b>سورة {s.name}</b><small>{count(d.of(s.n).reviews, 'مرة واحدة', 'مرتان', 'مرات', 'مرة')}</small></button>)}</section>}
-      <section className="card">
-        <header className="card-head"><h2>دفتر المتشابهات والأخطاء</h2></header>
-        <ItemList items={notes} id={(s) => String(s.n)} empty={<p className="muted">افتح أي سورة واكتب مواضع التشابه أو الأخطاء التي تتكرر معك.</p>}>
-          {(s) => <button className="win note" onClick={() => openSurah(s.n)}><span><b>سورة {s.name}</b><small><NoteText note={d.of(s.n).note} /></small></span></button>}
-        </ItemList>
-      </section>
-      <section className="card">
-        <header className="card-head"><h2>نصائح للحافظ</h2></header>
-        <ul className="tips"><li>راجع الصفحة السابقة قبل أن تبدأ الجديدة.</li><li>احفظ من مصحف واحد لتثبت صورة الصفحة في ذهنك.</li><li>اقرأ محفوظك في الصلاة، فهي أقوى مراجعة.</li><li>قليل دائم خير من كثير منقطع.</li><li>سجّل المتشابهات فور ملاحظتها.</li></ul>
-      </section>
+      <div className="cols"><div className="col">
+        <section className="card">
+          <header className="card-head"><h2>متى تختم الحفظ؟</h2></header>
+          <Stepper label="صفحات أسبوعياً" value={goal} min={1} max={200} onChange={(n) => act('PATCH', '/me', { goal: n })} />
+          <p className="finish">{left < 0.5 ? 'أتممت حفظ القرآن كاملاً، بارك الله لك.' : <>بقي لك {count(Math.round(left), 'صفحة', 'صفحتان', 'صفحات', 'صفحة')}، فتختم بإذن الله في <b>{fmt(addDays(new Date(), weeks * 7), { month: 'long', year: 'numeric' })}</b>.</>}</p>
+        </section>
+        <section className="card">
+          <header className="card-head"><h2>صحة المراجعة</h2></header>
+          <div className="bar tall"><i style={{ width: `${(fresh / total) * 100}%` }} /><i className="mid" style={{ width: `${(mid / total) * 100}%` }} /><i className="old" style={{ width: `${(old / total) * 100}%` }} /></div>
+          <ul className="legend"><li>خلال أسبوع: {fresh}</li><li className="mid">أسبوع إلى أسبوعين: {mid}</li><li className="old">أسبوعان فأكثر: {old}</li></ul>
+        </section>
+        <section className="card">
+          <header className="card-head"><h2>أيام العمل</h2><span className="tag">آخر 4 أسابيع</span></header>
+          <div className="heat">{Array.from({ length: 28 }, (_, i) => { const day = isoDay(addDays(new Date(), i - 27)); return <i key={day} data-on={d.active.has(day) || undefined} title={fmtDay(day)} /> })}</div>
+          <p className="muted">يُحتسب اليوم إذا راجعت سورة أو أنجزت مهمة. الأيام المتتالية: {d.streak}</p>
+        </section>
+      </div><div className="col">
+        <Log />
+        {top.length > 0 && <section className="card"><header className="card-head"><h2>أكثر السور مراجعة</h2></header>
+          {top.map((s) => <button className="win plain" key={s.n} onClick={() => openSurah(s.n)}><b>سورة {s.name}</b><small>{count(d.of(s.n).reviews, 'مرة واحدة', 'مرتان', 'مرات', 'مرة')}</small></button>)}</section>}
+        <section className="card">
+          <header className="card-head"><h2>دفتر المتشابهات والأخطاء</h2></header>
+          <ItemList items={notes} id={(s) => String(s.n)} empty={<p className="muted">افتح أي سورة واكتب مواضع التشابه أو الأخطاء التي تتكرر معك.</p>}>
+            {(s) => <button className="win note" onClick={() => openSurah(s.n)}><span><b>سورة {s.name}</b><small><NoteText note={d.of(s.n).note} /></small></span></button>}
+          </ItemList>
+        </section>
+        <section className="card">
+          <header className="card-head"><h2>نصائح للحافظ</h2></header>
+          <ul className="tips"><li>راجع الصفحة السابقة قبل أن تبدأ الجديدة.</li><li>احفظ من مصحف واحد لتثبت صورة الصفحة في ذهنك.</li><li>اقرأ محفوظك في الصلاة، فهي أقوى مراجعة.</li><li>قليل دائم خير من كثير منقطع.</li><li>سجّل المتشابهات فور ملاحظتها.</li></ul>
+        </section>
+      </div></div>
     </>
   )
 }

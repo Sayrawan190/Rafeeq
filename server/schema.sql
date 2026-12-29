@@ -62,7 +62,10 @@ create table if not exists tasks (
   deleted_at timestamptz
 );
 create index if not exists tasks_user on tasks (user_id);
--- Tasks repeat weekly; one row per task per finished week (weeks start on Saturday).
+-- A task repeats every week, or has one day only. starts is that one day, or for a weekly task its first day when that is later than the week it was added in.
+alter table tasks add column if not exists repeats boolean not null default true;
+alter table tasks add column if not exists starts date;
+-- One row per task per finished week (weeks start on Saturday).
 create table if not exists task_done (
   task_id uuid not null references tasks on delete cascade,
   week date not null,
@@ -108,4 +111,41 @@ create table if not exists notices (
 create table if not exists settings (
   key text primary key,
   value jsonb not null
+);
+-- For the dashboard. The days each person opened the app, kept as days only.
+create table if not exists visits (
+  user_id uuid not null references users on delete cascade,
+  day date not null,
+  primary key (user_id, day)
+);
+create index if not exists visits_day on visits (day);
+create table if not exists feedback (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references users on delete cascade,
+  kind text not null check (kind in ('complaint', 'idea')),
+  body text not null,
+  device text not null default '',
+  created_at timestamptz not null default now(),
+  done_at timestamptz
+);
+-- What went wrong, on the server or in someone's browser. key is the same for the same error in the same place.
+create table if not exists errors (
+  id bigint generated always as identity primary key,
+  key text not null,
+  source text not null check (source in ('app', 'server')),
+  message text not null,
+  detail text not null default '',
+  place text not null default '',
+  status int,
+  user_id uuid references users on delete set null,
+  device text not null default '',
+  times int not null default 1,
+  created_at timestamptz not null default now(),
+  last_at timestamptz not null default now(),
+  fixed_at timestamptz
+);
+create index if not exists errors_key on errors (key);
+create table if not exists admin_sessions (
+  token_hash text primary key,
+  expires_at timestamptz not null
 );

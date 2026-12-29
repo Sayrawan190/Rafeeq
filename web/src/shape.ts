@@ -1,4 +1,5 @@
 import type { State } from './api'
+import { addDays, isoDay, weekStart } from './lib'
 import type { Theme } from './theme'
 
 /** What the last visit looked like, kept on the device so the first paint has its colours and proportions. No names or progress. index.html reads the theme from it too. */
@@ -16,5 +17,5 @@ export const shapeOf = ({ user, tasks }: State): Partial<Shape> => ({ theme: use
 export const boneState = ({ days, page, theme }: Shape): State => ({
   user: { name: 'رفيق', username: 'rafeeq', onboarded: true, email: '', phone: '', theme, goal: 5, lastPage: page ? 582 : null, notifyOff: [], remindHour: 20 },
   progress: [], activity: [], bookmarks: [], requests: 0,
-  tasks: days.flatMap((n, day) => Array.from({ length: n }, (_, i) => ({ id: `${day}-${i}`, kind: 'hifz' as const, surah: 78, from: 582, to: 583, day, done: false }))),
+  tasks: days.flatMap((n, day) => Array.from({ length: n }, (_, i) => ({ id: `${day}-${i}`, kind: 'hifz' as const, surah: 78, from: 582, to: 583, day, date: isoDay(addDays(weekStart(), day)), repeats: true, done: false }))),
 })

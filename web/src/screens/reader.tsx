@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { ArrowRight, Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
 import { SURAHS } from '../lib'
+import { report } from '../report'
 import { back, go } from '../router'
 import { useStore } from '../store'
 import { Corner } from '../ui'
@@ -38,29 +39,71 @@ function load(p: number) {
   if (p < 1 || p > 604) return null
   if (!cache.has(p)) {
     const r = read(p)
-    r.catch(() => cache.delete(p))
+    r.catch((e) => { cache.delete(p); if (navigator.onLine) report(new Error(`تعذّر تحميل صفحة من المصحف: ${(e as Error).name}`)) })
     cache.set(p, r)
   }
   return cache.get(p)!
 }
+/** What a page prints. While another one loads, the one before it stays. */
+function usePage(p: number | null) {
+  const [data, setData] = useState<Page | null>(null)
+  const [error, setError] = useState(false)
+  const get = () => {
+    if (p === null) return
+    let live = true
+    setError(false)
+    load(p)!.then((d) => { if (live) setData(d) }, () => { if (live) setError(true) })
+    return () => { live = false }
+  }
+  useEffect(get, [p])
+  return { data, error, get }
+}
+
+// Wide enough for the mushaf to lie open, the odd page on the right as in print.
+const OPEN = matchMedia('(min-width: 1000px) and (min-aspect-ratio: 5/4)')
+const useOpen = () => useSyncExternalStore((f) => { OPEN.addEventListener('change', f); return () => OPEN.removeEventListener('change', f) }, () => OPEN.matches)
+
 const BASMALA = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ'
 const BASMALA_GLYPHS = ['\ufb51', '\ufb52', '\ufb53', '\ufb54']
 
+function Leaf({ page, data, error, get }: { page: number } & ReturnType<typeof usePage>) {
+  const { openSurah } = useStore()
+  const [bones, setBones] = useState(true)
+  return (
+    <div className="mushaf">
+      <Corner at="tr" /><Corner at="tl" /><Corner at="br" /><Corner at="bl" />
+      {bones && !error && (
+        <div className="ayat page-bones" data-opening={page < 3 || undefined} data-out={!!data || undefined} aria-hidden="true" onAnimationEnd={() => { if (data) setBones(false) }}>
+          {Array.from({ length: page < 3 ? 8 : 15 }, (_, i) => <i key={i} />)}
+        </div>
+      )}
+      {error ? <div className="center small"><p>تعذّر تحميل الصفحة</p><button className="btn-main narrow" onClick={get}>حاول مرة أخرى</button></div> : data && (
+        <div className="ayat" data-opening={data.page < 3 || undefined} style={{ '--em': data.em, fontFamily: `mushaf-${data.page}` } as CSSProperties}>
+          {data.lines.map((l, i) => l[0] === 'h'
+            ? <button key={i} className="surah-head" onClick={() => openSurah(l[1])}><span>سورة {SURAHS[l[1] - 1].name}</span></button>
+            : <p key={i} className="line" data-short={l[0] === 'b' || data.short[i] || undefined}>
+              <span className="sr-only">{l[0] === 'b' ? BASMALA : l[2]}</span>
+              {(l[0] === 'b' ? BASMALA_GLYPHS : l[1]).map((w, n) => <span key={n} aria-hidden="true" className={w[0] === '*' ? 'ayah-no' : undefined} style={l[0] === 'b' ? { fontFamily: 'mushaf-1' } : undefined}>{glyph(w)}</span>)}
+            </p>)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Reader({ page }: { page: number }) {
   const { state, act, openSurah } = useStore()
-  const [data, setData] = useState<Page | null>(null)
-  const [error, setError] = useState(false)
-  const [bones, setBones] = useState(true)
   const swipe = useRef<{ x: number; y: number } | null>(null)
-  const saved = state.bookmarks.includes(page)
-
-  const fetchPage = () => {
-    let live = true
-    setError(false)
-    load(page)!.then((d) => { if (live) { setData(d); load(page + 1); load(page - 1) } }, () => { if (live) setError(true) })
-    return () => { live = false }
+  const open = useOpen()
+  const first = open ? page - 1 + page % 2 : page, last = open ? first + 1 : page
+  const right = usePage(first), left = usePage(open ? last : null), data = right.data
+  const marks = state.bookmarks.filter((p) => p >= first && p <= last), saved = marks.length > 0
+  const mark = async () => {
+    if (!saved) return act('PUT', `/bookmarks/${page}`, { on: true }, `حُفظت علامة على صفحة ${page}`)
+    for (const p of marks) await act('PUT', `/bookmarks/${p}`, { on: false }, 'أُزيلت العلامة')
   }
-  useEffect(fetchPage, [page])
+  // The pages on either side, once this one is here.
+  useEffect(() => { if (data?.page === first) for (let p = 1; p <= last - first + 1; p++) { load(last + p); load(first - p) } }, [data, first, last])
   const actRef = useRef(act)
   actRef.current = act
   useEffect(() => {
@@ -68,7 +111,7 @@ export function Reader({ page }: { page: number }) {
     return () => clearTimeout(t)
   }, [page])
 
-  const turn = (n: number) => { if (page + n >= 1 && page + n <= 604) go(`/read/${page + n}`, true) }
+  const turn = (n: number) => { const to = n > 0 ? last + 1 : first - (last - first + 1); if (to >= 1 && to <= 604) go(`/read/${to}`, true) }
   const turnRef = useRef(turn)
   turnRef.current = turn
   useEffect(() => {
@@ -81,9 +124,9 @@ export function Reader({ page }: { page: number }) {
     return () => removeEventListener('keydown', key)
   }, [])
 
-  const main = SURAHS[(data?.surahs[0] ?? 1) - 1]
+  const main = SURAHS[((page === first ? data : left.data ?? data)?.surahs[0] ?? 1) - 1]
   return (
-    <main className="screen reader"
+    <main className="screen reader" data-open={open || undefined}
       onTouchStart={(e) => { swipe.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }}
       onTouchEnd={(e) => {
         const s = swipe.current
@@ -95,30 +138,16 @@ export function Reader({ page }: { page: number }) {
         <button className="square-btn" aria-label="رجوع" onClick={() => back('/surahs')}><ArrowRight /></button>
         {data && <button className="reader-title" onClick={() => openSurah(main.n)}>سورة {main.name}</button>}
         <button className="square-btn" aria-label={saved ? 'إزالة العلامة' : 'حفظ علامة على الصفحة'} aria-pressed={saved}
-          onClick={() => act('PUT', `/bookmarks/${page}`, { on: !saved }, saved ? 'أُزيلت العلامة' : `حُفظت علامة على صفحة ${page}`)}><Bookmark /></button>
+          onClick={mark}><Bookmark /></button>
       </header>
-      <div className="mushaf">
-        <Corner at="tr" /><Corner at="tl" /><Corner at="br" /><Corner at="bl" />
-        {bones && !error && (
-          <div className="ayat page-bones" data-opening={page < 3 || undefined} data-out={!!data || undefined} aria-hidden="true" onAnimationEnd={() => { if (data) setBones(false) }}>
-            {Array.from({ length: page < 3 ? 8 : 15 }, (_, i) => <i key={i} />)}
-          </div>
-        )}
-        {error ? <div className="center small"><p>تعذّر تحميل الصفحة</p><button className="btn-main narrow" onClick={fetchPage}>حاول مرة أخرى</button></div> : data && (
-          <div className="ayat" data-opening={data.page < 3 || undefined} style={{ '--em': data.em, fontFamily: `mushaf-${data.page}` } as CSSProperties}>
-            {data.lines.map((l, i) => l[0] === 'h'
-              ? <button key={i} className="surah-head" onClick={() => openSurah(l[1])}><span>سورة {SURAHS[l[1] - 1].name}</span></button>
-              : <p key={i} className="line" data-short={l[0] === 'b' || data.short[i] || undefined}>
-                <span className="sr-only">{l[0] === 'b' ? BASMALA : l[2]}</span>
-                {(l[0] === 'b' ? BASMALA_GLYPHS : l[1]).map((w, n) => <span key={n} aria-hidden="true" className={w[0] === '*' ? 'ayah-no' : undefined} style={l[0] === 'b' ? { fontFamily: 'mushaf-1' } : undefined}>{glyph(w)}</span>)}
-              </p>)}
-          </div>
-        )}
+      <div className="leaves">
+        <Leaf page={first} {...right} />
+        {open && <Leaf page={last} {...left} />}
       </div>
       <footer>
-        <button aria-label="الصفحة السابقة" disabled={page === 1} onClick={() => turn(-1)}><ChevronRight /></button>
-        <span>{data && <>الجزء {data.juz} · الحزب {data.hizb} · </>}صفحة {page}</span>
-        <button aria-label="الصفحة التالية" disabled={page === 604} onClick={() => turn(1)}><ChevronLeft /></button>
+        <button aria-label="الصفحة السابقة" disabled={first === 1} onClick={() => turn(-1)}><ChevronRight /></button>
+        <span>{data && <>الجزء {data.juz} · الحزب {data.hizb} · </>}{open ? `صفحة ${first} و${last}` : `صفحة ${page}`}</span>
+        <button aria-label="الصفحة التالية" disabled={last === 604} onClick={() => turn(1)}><ChevronLeft /></button>
       </footer>
     </main>
   )

@@ -8,8 +8,10 @@ import { go, usePath } from './router'
 import { boneState, keepShape, shape, shapeOf } from './shape'
 import { Provider, useStore, useStoreValue, type Store } from './store'
 import { applyTheme } from './theme'
-import { Toast } from './ui'
+import { Logo, Toast } from './ui'
 import { Splash } from './screens/auth'
+import { AddSheet, forgetDraft } from './screens/add'
+import { forgetFeedback } from './screens/feedback'
 import { Home } from './screens/home'
 import { Surahs, SurahSheet } from './screens/surahs'
 import { Reader } from './screens/reader'
@@ -44,6 +46,7 @@ function Layout({ path, boot }: { path: string; boot?: boolean }) {
       </header>
       <ElasticPage>{page}</ElasticPage>
       <nav className="tabbar" aria-label="التنقل">
+        <Logo />
         {TABS.map(({ path: p, label, Icon }) => (
           <button key={p} aria-current={(path === '/history' ? '/schedule' : path) === p ? 'page' : undefined} onClick={() => go(p)}><Icon strokeWidth={1.5} />{label}{p === '/compete' && state.requests > 0 && <em aria-label={`طلبات جديدة: ${state.requests}`}>{state.requests}</em>}</button>
         ))}
@@ -52,7 +55,7 @@ function Layout({ path, boot }: { path: string; boot?: boolean }) {
   )
 }
 
-const bone: Store | null = shape && ((state) => ({ state, d: derive(state), act: async () => false, toast() {}, openSurah() {}, openProfile() {}, planSurah: null, planFor() {} }))(boneState(shape))
+const bone: Store | null = shape && ((state) => ({ state, d: derive(state), act: async () => false, toast() {}, openSurah() {}, openProfile() {}, openAdd() {} }))(boneState(shape))
 /** For someone who was signed in here last time: their page in grey until the data is in, then it melts off the real one. */
 function Shell({ store, path, out, onGone }: { store: Store; path: string; out: boolean; onGone: () => void }) {
   return (
@@ -69,7 +72,7 @@ export function App() {
   const [shell, setShell] = useState(!!bone)
   const [first] = useState(path)
   const [invite, setInvite] = useState(pendingInvite)
-  const { value, message, surah, closeSurah, profile, closeProfile } = useStoreValue(state, setState)
+  const { value, message, surah, closeSurah, profile, closeProfile, adding, closeAdd } = useStoreValue(state, setState)
 
   const load = () => {
     setBoot('loading')
@@ -92,7 +95,7 @@ export function App() {
     if (boot === 'ready') applyTheme(theme, signedIn); else if (shape) applyTheme(shape.theme)
   }, [boot, theme, signedIn])
   useEffect(() => {
-    if (boot === 'ready' && !state) keepShape(null)
+    if (boot === 'ready' && !state) { keepShape(null); forgetDraft(); forgetFeedback() }
     if (state?.user.onboarded) keepShape(shapeOf(state))
   }, [boot, state])
 
@@ -109,6 +112,7 @@ export function App() {
         <Layout path={path} />
         {surah !== null && <SurahSheet n={surah} onClose={closeSurah} />}
         {profile && <Profile onClose={closeProfile} onLogout={() => { closeProfile(); setState(null) }} />}
+        {adding && <AddSheet {...adding} onClose={closeAdd} />}
         {invite && <InviteSheet token={invite} onClose={() => setInvite(null)} />}
         <Toast message={message} />
       </Provider>

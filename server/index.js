@@ -21,12 +21,15 @@ const app = await buildApp({
   appUrl,
   // Push services want a contact address for the sender: the site itself.
   push: { publicKey: keys.publicKey, send: webPush(keys, appUrl?.startsWith('https:') ? appUrl : 'https://example.com') },
+  adminPassword: env.ADMIN_PASSWORD ?? '',
   secureCookie: env.COOKIE_SECURE ? env.COOKIE_SECURE !== 'false' : prod,
   trustProxy: env.TRUST_PROXY === 'true',
   logger: prod ? { level: 'warn' } : false,
 })
 const port = Number(env.PORT || 3000)
 await app.listen({ port, host: env.HOST || (prod ? '0.0.0.0' : '127.0.0.1') })
+if (!env.ADMIN_PASSWORD?.trim()) console.warn('ADMIN_PASSWORD is missing: the dashboard at /admin stays closed')
+else if (env.ADMIN_PASSWORD.trim().length < 10) console.warn('ADMIN_PASSWORD is short: use 10 characters or more')
 const stopReminders = startReminders(app.notifier)
 console.log(`Rafeeq is running on http://localhost:${port}`)
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { stopReminders(); await app.close(); await app.notifier.settled(); await db.close(); process.exit(0) })
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { stopReminders(); await app.close(); await app.settled(); await db.close(); process.exit(0) })
