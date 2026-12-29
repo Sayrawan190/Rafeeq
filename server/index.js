@@ -1,0 +1,32 @@
+import { buildApp } from './app.js'
+import { connect, schema } from './db.js'
+import { googleAuth } from './google.js'
+import { pushKeys, startReminders, webPush } from './notify.js'
+
+try { process.loadEnvFile(new URL('../.env', import.meta.url)) } catch (e) { if (e.code !== 'ENOENT') throw e }
+const env = process.env
+if (!env.DATABASE_URL) { console.error('DATABASE_URL is missing: add it to .env'); process.exit(1) }
+
+const google = googleAuth(env)
+if (!google) { console.error('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing: add them to .env'); process.exit(1) }
+
+const prod = env.NODE_ENV === 'production'
+const db = connect(env.DATABASE_URL)
+await db.query(schema)
+const appUrl = env.APP_URL?.trim().replace(/\/$/, '') || null
+const keys = await pushKeys(db)
+const app = await buildApp({
+  db,
+  google,
+  appUrl,
+  // Push services want a contact address for the sender: the site itself.
+  push: { publicKey: keys.publicKey, send: webPush(keys, appUrl?.startsWith('https:') ? appUrl : 'https://example.com') },
+  secureCookie: env.COOKIE_SECURE ? env.COOKIE_SECURE !== 'false' : prod,
+  trustProxy: env.TRUST_PROXY === 'true',
+  logger: prod ? { level: 'warn' } : false,
+})
+const port = Number(env.PORT || 3000)
+await app.listen({ port, host: env.HOST || (prod ? '0.0.0.0' : '127.0.0.1') })
+const stopReminders = startReminders(app.notifier)
+console.log(`Rafeeq is running on http://localhost:${port}`)
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { stopReminders(); await app.close(); await app.notifier.settled(); await db.close(); process.exit(0) })

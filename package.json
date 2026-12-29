@@ -1,0 +1,44 @@
+{
+  "name": "rafeeq",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"node --watch server/index.js\" \"vite web\"",
+    "build": "tsc -p web && vite build web",
+    "start": "node server/index.js",
+    "test": "node --test server/",
+    "mock": "node scripts/mock.mjs",
+    "mock:clear": "node scripts/mock.mjs clear",
+    "quran:build": "node scripts/build-quran.mjs"
+  },
+  "dependencies": {
+    "@fastify/compress": "^9.4.3",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@fontsource/amiri": "^6.0.0",
+    "@fontsource/amiri-quran": "^6.0.0",
+    "@fontsource/aref-ruqaa": "^6.0.0",
+    "@fontsource/noto-naskh-arabic": "^6.0.0",
+    "@fontsource/noto-sans-arabic": "^6.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

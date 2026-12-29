@@ -1,0 +1,4 @@
+Quran text: Tanzil Quran Text (Uthmani), Copyright (C) 2007-2026 Tanzil Project, https://tanzil.net
+The text is reproduced verbatim and must not be changed.
+Page and line layout: Madinah mushaf, via the Quran.com API.
+Page fonts: King Fahd Glorious Quran Printing Complex (QCF, version 1), unmodified.
