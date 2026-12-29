@@ -50,7 +50,7 @@ export function AddSheet({ date, surah, onClose }: Adding & { onClose: () => voi
     locked.current = true
     setPhase('busy')
     const wiped = new Promise((r) => setTimeout(r, 320))
-    if (!(await act('POST', '/tasks', draft, `أُضيفت المهمة الى ${draft.repeats ? weekly : fmtFull(draft.date)}`))) { locked.current = false; setPhase('idle'); return refuse() }
+    if (!(await act('POST', '/tasks', draft, `أُضيفت المهمة إلى ${draft.repeats ? weekly : fmtFull(draft.date)}`))) { locked.current = false; setPhase('idle'); return refuse() }
     forgetDraft()
     await wiped
     if (!open.current) return
@@ -76,7 +76,7 @@ export function AddSheet({ date, surah, onClose }: Adding & { onClose: () => voi
         </div>
         <div className="two">
           <Stepper label="من صفحة" value={draft.from} min={s.start} max={s.end} onChange={(n) => change({ from: n, to: Math.max(n, draft.to) })} />
-          <Stepper label="الى صفحة" value={draft.to} min={s.start} max={s.end} onChange={(n) => change({ to: n, from: Math.min(n, draft.from) })} />
+          <Stepper label="إلى صفحة" value={draft.to} min={s.start} max={s.end} onChange={(n) => change({ to: n, from: Math.min(n, draft.from) })} />
         </div>
         <div><span className="mini-label green">اليوم</span>
           <Select label="اليوم" value={days.indexOf(draft.date)} options={days.map((iso, value) => ({ value, label: fmtFull(iso) + near(iso) }))} onChange={(i) => change({ date: days[i] })} />
@@ -86,7 +86,7 @@ export function AddSheet({ date, surah, onClose }: Adding & { onClose: () => voi
           <button type="button" aria-pressed={!draft.repeats} onClick={() => change({ repeats: false })}>مرة واحدة</button>
         </div>
         <button ref={button} className="btn-add confirm" data-phase={phase}>
-          <span>اضافة الى الجدول</span>
+          <span>إضافة إلى الجدول</span>
           <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="16" cy="16" r="13" pathLength="1" /><path d="M10 16.5l4.3 4.2L22.5 12" pathLength="1" /></svg>
           {phase === 'done' && CONFETTI.map((style, i) => <i key={i} style={style} aria-hidden="true" />)}
         </button>

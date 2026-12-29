@@ -1,8 +1,8 @@
 /* Sizes follow the Figma frames, which are 393px wide. Tablets and computers are at the end, under "wide screens". */
 :root {
-  --bg: #f8f4e5; --card: #f9f6ea; --inset: #fff; --sheet: #f8f6e8; --ink: #23301f; --title: #24502a; --muted: #75796b;
+  --bg: #f8f4e5; --card: #f9f6ea; --inset: #fff; --sheet: #f8f6e8; --ink: #23301f; --title: #24502a; --muted: #636759;
   --green: #397d26; --deep: #315b28; --soft-green: #5f9a5b; --mint: #dce8d3; --mint-line: #9ccbb0; --mint-ink: #35663b;
-  --line: #e4cfa9; --gold: #c9973f; --gold-ink: #94661a; --sand: #f1eacd; --on-green: #fff;
+  --line: #e4cfa9; --gold: #c9973f; --gold-ink: #8a5e16; --sand: #f1eacd; --on-green: #fff;
   --shadow: 0 4px 4px rgb(0 0 0 / .22); --soft: 0 2px 4px rgb(0 0 0 / .18);
   color-scheme: light;
 }
@@ -48,6 +48,7 @@ svg { width: 22px; height: 22px; flex: none; }
 .btn-add { width: 100%; min-height: 47px; border-radius: 13px; background: var(--green); color: var(--on-green); font-weight: 700; font-size: 18px; }
 .btn-line { min-height: 47px; border-radius: 13px; border: 1px solid var(--line); font-weight: 700; color: var(--title); width: 100%; }
 .btn-small { background: var(--green); color: var(--on-green); border-radius: 999px; padding: 5px 16px; font-weight: 700; font-size: 15px; white-space: nowrap; }
+.btn-small.mark { display: inline-flex; align-items: center; gap: 6px; } .btn-small.mark svg { width: 16px; height: 16px; } .btn-small.mark[aria-pressed=true] { background: var(--mint); color: var(--mint-ink); }
 .square-btn { width: 60px; height: 50px; border-radius: 13px; border: 1px solid var(--gold); color: var(--gold); background: linear-gradient(160deg, var(--sand), var(--card)); display: grid; place-items: center; box-shadow: var(--shadow); flex: none; }
 .square-btn[aria-pressed=true] svg { fill: currentColor; }
 .tag { background: var(--mint); color: var(--mint-ink); border-radius: 8px; padding: 1px 14px; font-size: 14px; white-space: nowrap; }
@@ -122,9 +123,9 @@ svg { width: 22px; height: 22px; flex: none; }
 .select li[aria-selected=true][data-active] { background: var(--deep); }
 .stepper .field input { text-align: center; }
 .field.message { display: block; padding: 10px 12px; resize: vertical; min-height: 130px; font-size: 16px; }
-.steps, .updown { display: grid; }
+.steps { display: flex; margin-inline-end: -6px; } .updown { display: grid; }
 .steps svg, .updown svg { width: 17px; height: 15px; stroke-width: 3; display: block; }
-.steps button { padding: 1px 5px; }
+.steps button { width: 32px; height: 36px; display: grid; place-items: center; }
 .days { display: grid; gap: 8px; }
 .day { padding: 6px 12px 8px; }
 .day header { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; }

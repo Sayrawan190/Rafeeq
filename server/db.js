@@ -14,6 +14,10 @@ export function connect(url) {
     query: (sql, params) => pool.query(sql, params),
     async tx(fn) {
       const c = await pool.connect()
+      // A borrowed connection reports its own loss. Unheard, that would stop the whole server.
+      let lost = null
+      const drop = (e) => { lost ??= e; console.error('db connection lost during a transaction:', e.message) }
+      c.on('error', drop)
       try {
         await c.query('begin')
         const r = await fn(c)
@@ -23,7 +27,8 @@ export function connect(url) {
         await c.query('rollback').catch(() => {})
         throw e
       } finally {
-        c.release()
+        if (!lost) c.off('error', drop)
+        c.release(lost ?? undefined)
       }
     },
     close: () => pool.end(),

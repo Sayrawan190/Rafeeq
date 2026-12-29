@@ -153,7 +153,7 @@ function Users({ out }: { out: () => void }) {
   useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), 300); return () => clearTimeout(t) }, [typed])
   const { data, error, again } = useLoad<People>(`/users?q=${encodeURIComponent(q)}`, out)
   return <>
-    <label className="field search"><Search /><input type="search" value={typed} maxLength={80} onChange={(e) => setTyped(e.target.value)} placeholder="ابحث بالاسم او اسم المستخدم" aria-label="بحث" /></label>
+    <label className="field search"><Search /><input type="search" value={typed} maxLength={80} onChange={(e) => setTyped(e.target.value)} placeholder="ابحث بالاسم أو اسم المستخدم" aria-label="بحث" /></label>
     {!data ? <Wait error={error} again={again} /> : <>
       <Stale error={error} />
       <p className="muted">{data.total > data.items.length ? `أحدث ${data.items.length} من ${data.total}، ابحث لتجد غيرهم` : data.total ? people(data.total) : 'لا أحد بهذا الاسم'}</p>

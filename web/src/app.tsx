@@ -29,7 +29,7 @@ const TABS = [
   { path: '/surahs', label: 'السور', Icon: BookOpen },
   { path: '/schedule', label: 'جدولي', Icon: CalendarDays },
   { path: '/compete', label: 'تنافس', Icon: Trophy },
-  { path: '/achievements', label: 'انجازاتي', Icon: FileCheck },
+  { path: '/achievements', label: 'إنجازاتي', Icon: FileCheck },
 ]
 
 /** The bars and the open page. `boot`: drawn before there is data, when pages that load their own are left empty. */
@@ -65,6 +65,10 @@ function Shell({ store, path, out, onGone }: { store: Store; path: string; out: 
   )
 }
 
+/** Whose unfinished drafts are on this device. They survive an expired session, but not another person signing in. */
+const OWNER = 'rafeeq_owner'
+const forget = () => { forgetDraft(); forgetFeedback(); localStorage.removeItem(OWNER) }
+
 export function App() {
   const path = usePath()
   const [state, setState] = useState<State | null>(null)
@@ -95,7 +99,8 @@ export function App() {
     if (boot === 'ready') applyTheme(theme, signedIn); else if (shape) applyTheme(shape.theme)
   }, [boot, theme, signedIn])
   useEffect(() => {
-    if (boot === 'ready' && !state) { keepShape(null); forgetDraft(); forgetFeedback() }
+    if (boot === 'ready' && !state) keepShape(null)
+    if (state && localStorage.getItem(OWNER) !== state.user.id) { forget(); localStorage.setItem(OWNER, state.user.id) }
     if (state?.user.onboarded) keepShape(shapeOf(state))
   }, [boot, state])
 
@@ -111,7 +116,7 @@ export function App() {
       <Provider value={value}>
         <Layout path={path} />
         {surah !== null && <SurahSheet n={surah} onClose={closeSurah} />}
-        {profile && <Profile onClose={closeProfile} onLogout={() => { closeProfile(); setState(null) }} />}
+        {profile && <Profile onClose={closeProfile} onLogout={() => { closeProfile(); forget(); setState(null) }} />}
         {adding && <AddSheet {...adding} onClose={closeAdd} />}
         {invite && <InviteSheet token={invite} onClose={() => setInvite(null)} />}
         <Toast message={message} />

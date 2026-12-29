@@ -50,6 +50,11 @@ alter table progress add column if not exists held_before boolean not null defau
 -- The part of a surah already memorized. Only set while its status is 'learning'.
 alter table progress add column if not exists from_ayah int;
 alter table progress add column if not exists to_ayah int;
+-- The dates of a surah that is no longer marked as held or mastered, and since when. Marking it again soon brings them back.
+alter table progress add column if not exists kept_held date;
+alter table progress add column if not exists kept_before boolean;
+alter table progress add column if not exists kept_mastered date;
+alter table progress add column if not exists left_on date;
 create table if not exists tasks (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users on delete cascade,
@@ -65,6 +70,9 @@ create index if not exists tasks_user on tasks (user_id);
 -- A task repeats every week, or has one day only. starts is that one day, or for a weekly task its first day when that is later than the week it was added in.
 alter table tasks add column if not exists repeats boolean not null default true;
 alter table tasks add column if not exists starts date;
+-- The user's own day when it was added and deleted. The server's clock may still be on the day before.
+alter table tasks add column if not exists created_day date;
+alter table tasks add column if not exists deleted_day date;
 -- One row per task per finished week (weeks start on Saturday).
 create table if not exists task_done (
   task_id uuid not null references tasks on delete cascade,
@@ -72,6 +80,8 @@ create table if not exists task_done (
   day date not null,
   primary key (task_id, week)
 );
+-- This tick is what moved its surah from none to learning, so undoing it moves the surah back.
+alter table task_done add column if not exists began boolean not null default false;
 create table if not exists reviews (
   id bigint generated always as identity primary key,
   user_id uuid not null references users on delete cascade,

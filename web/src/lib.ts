@@ -56,7 +56,7 @@ export function partPages(surah: number, from: number, to: number) {
 
 export function derive(state: State) {
   const by = new Map(state.progress.map((p) => [p.surah, p]))
-  const of = (n: number): Progress => by.get(n) ?? { surah: n, status: 'none', heldAt: null, before: false, from: null, to: null, masteredAt: null, note: '', lastReview: null, reviews: 0 }
+  const of = (n: number): Progress => by.get(n) ?? { surah: n, status: 'none', heldAt: null, before: false, from: null, to: null, masteredAt: null, note: '', lastReview: null, reviews: 0, marked: false }
   const isHeld = (n: number) => ['memorized', 'mastered'].includes(of(n).status)
   /** Days since the surah was last reviewed (or memorized, if never reviewed). */
   const idle = (n: number) => {

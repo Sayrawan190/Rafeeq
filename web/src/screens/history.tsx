@@ -16,9 +16,9 @@ const AHEAD = 12 // months
 const monthStart = (n: number) => new Date(Math.floor(n / 12), n % 12, 1)
 
 const LOOK: Record<Item['type'], { Icon: typeof Check; text: (i: Item) => string }> = {
-  task: { Icon: Check, text: (i) => `${KIND[i.kind!]} · من صفحة ${i.from} الى ${i.to}` },
-  missed: { Icon: X, text: (i) => `${KIND[i.kind!]} لم تُنجز · من صفحة ${i.from} الى ${i.to}` },
-  planned: { Icon: CalendarClock, text: (i) => `${KIND[i.kind!]} · من صفحة ${i.from} الى ${i.to}${i.repeats ? ' · كل أسبوع' : ''}` },
+  task: { Icon: Check, text: (i) => `${KIND[i.kind!]} · من صفحة ${i.from} إلى ${i.to}` },
+  missed: { Icon: X, text: (i) => `${KIND[i.kind!]} لم تُنجز · من صفحة ${i.from} إلى ${i.to}` },
+  planned: { Icon: CalendarClock, text: (i) => `${KIND[i.kind!]} · من صفحة ${i.from} إلى ${i.to}${i.repeats ? ' · كل أسبوع' : ''}` },
   review: { Icon: RefreshCw, text: (i) => i.times! > 1 ? `راجعتها ${count(i.times!, 'مرة', 'مرتين', 'مرات', 'مرة')}` : 'راجعتها' },
   held: { Icon: Check, text: () => 'أتممت حفظها' },
   mastered: { Icon: Star, text: () => 'أتممت تثبيتها' },
@@ -78,13 +78,13 @@ export function History() {
     </section>
 
     <section className="week-card">
-      <header><h2>{ahead ? 'خطة الاسبوع' : isoDay(from7) === isoDay(weekStart()) ? 'ملخص هذا الاسبوع' : 'ملخص الاسبوع'}</h2><span>{weekRange(from7)}</span></header>
+      <header><h2>{ahead ? 'خطة الأسبوع' : isoDay(from7) === isoDay(weekStart()) ? 'ملخص هذا الأسبوع' : 'ملخص الأسبوع'}</h2><span>{weekRange(from7)}</span></header>
       <div className="week-stats">
         <div className="gold"><RefreshCw /><b>{pages('review')}</b><span>{ahead ? 'صفحات للمراجعة' : 'صفحات راجعتها'}</span></div>
         <div><Bookmark /><b>{pages('tathbit')}</b><span>{ahead ? 'صفحات للتثبيت' : 'صفحات مثبتة'}</span></div>
         <div><BookOpen /><b>{pages('hifz')}</b><span>{ahead ? 'صفحات للحفظ' : 'صفحات محفوظة'}</span></div>
       </div>
-      {missed > 0 && <p className="week-missed">فاتك في هذا الاسبوع: {pagesText(missed)}</p>}
+      {missed > 0 && <p className="week-missed">فاتك في هذا الأسبوع: {pagesText(missed)}</p>}
     </section>
   </>
 

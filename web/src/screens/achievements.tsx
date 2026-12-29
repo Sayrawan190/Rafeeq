@@ -76,7 +76,7 @@ export function Achievements() {
   const notes = SURAHS.filter((s) => d.of(s.n).note)
   return (
     <>
-      <header className="page-head"><h1>انجازاتي</h1><p>كل سورة تحفظها تُسجّل هنا بتاريخها</p></header>
+      <header className="page-head"><h1>إنجازاتي</h1><p>كل سورة تحفظها تُسجّل هنا بتاريخها</p></header>
       <div className="stats three">
         <div><b>{d.wins.filter((w) => w.kind === 'hifz' && w.date.startsWith(month)).length}</b><span>سور هذا الشهر</span></div>
         <div><b>{d.wins.filter((w) => w.kind === 'tathbit').length}</b><span>سور مثبتة</span></div>

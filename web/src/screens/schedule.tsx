@@ -16,7 +16,7 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: () => void }) {
   const [bursts, setBursts] = useState(0)
   useEffect(() => { if (task.done && !was.current) setBursts((n) => n + 1); was.current = task.done }, [task.done])
   return (
-    <Swipe label={date === today ? 'الى اليوم' : `الى ${next}`} icon={<CalendarArrowDown />} onAction={() => act('PUT', `/tasks/${task.id}/move`, { date }, `نُقلت المهمة الى يوم ${next}`)}>
+    <Swipe label={date === today ? 'إلى اليوم' : `إلى ${next}`} icon={<CalendarArrowDown />} onAction={() => act('PUT', `/tasks/${task.id}/move`, { date }, `نُقلت المهمة إلى يوم ${next}`)}>
       <div className="task" data-done={task.done || undefined}>
         <div className="task-side">
           <span className={`kind ${task.kind}`}>{KIND[task.kind]}</span>
@@ -27,7 +27,7 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: () => void }) {
         </div>
         <button className="task-main" onClick={onOpen}>
           <b>سورة {SURAHS[task.surah - 1].name}</b>
-          <small>من صفحة {task.from} الى {task.to}</small>
+          <small>من صفحة {task.from} إلى {task.to}</small>
         </button>
       </div>
     </Swipe>
@@ -47,7 +47,7 @@ export function TaskSheet({ task, onClose }: { task: Task; onClose: () => void }
         <div className="sheet-close"><button aria-label="إغلاق" onClick={onClose}><X strokeWidth={3} /></button><span className="tag">{task.repeats ? 'مكررة' : 'مرة واحدة'}</span></div>
       </header>
       <ul className="facts">
-        <li><BookOpen />من صفحة {task.from} الى صفحة {task.to}</li>
+        <li><BookOpen />من صفحة {task.from} إلى صفحة {task.to}</li>
         <li><Calendar />اليوم : {fmtFull(task.date)}{task.repeats && '، ويتكرر كل أسبوع'}</li>
         <li><Clock />مدة ال{KIND[task.kind]}: نحو {count((task.to - task.from + 1) * MINUTES[task.kind], 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة')}</li>
       </ul>
@@ -70,10 +70,10 @@ export function Schedule() {
   return (
     <>
       <div className="plan">
-        <header className="page-head"><h1>جدولي</h1><p>نظّم رحلتك في تعلم القران</p></header>
+        <header className="page-head"><h1>جدولي</h1><p>نظّم رحلتك في تعلم القرآن</p></header>
 
         <section className="week-card">
-          <header><h2>ملخص هذا الاسبوع</h2><button className="history-btn" aria-label={`افتح التاريخ، ${weekRange()}`} onClick={() => go('/history')}><ChevronLeft />{weekRange()}<CalendarDays strokeWidth={1.6} /></button></header>
+          <header><h2>ملخص هذا الأسبوع</h2><button className="history-btn" aria-label={`افتح التاريخ، ${weekRange()}`} onClick={() => go('/history')}><ChevronLeft />{weekRange()}<CalendarDays strokeWidth={1.6} /></button></header>
           <div className="week-stats">
             <div className="gold"><RefreshCw /><b>{sum('review', false)}</b><span>صفحات للمراجعة</span></div>
             <div><Bookmark /><b>{sum('tathbit', true)}</b><span>صفحات مثبتة</span></div>

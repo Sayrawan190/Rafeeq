@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
 import { buildApp } from './app.js'
-import { schema } from './db.js'
+import { backup, KEEP, readBackup, restore, startBackups } from './backup.js'
+import { connect, schema } from './db.js'
 import { weekOf } from './duel.js'
 import { googleAuth } from './google.js'
 import { isPushService, pushKeys } from './notify.js'
@@ -105,6 +109,156 @@ test('surah status and dates', async () => {
   assert.equal((await c('PUT', '/progress', { surahs: [115], status: 'mastered' })).status, 400)
 })
 
+test('a surah unmarked by mistake gets its dates back within a week', async () => {
+  const { c } = await user()
+  const put = async (status) => surah((await c('PUT', '/progress', { surahs: [78], status })).body, 78)
+  await put('mastered')
+  await c('PATCH', '/progress/78', { heldAt: '2020-01-05' })
+  await c('PATCH', '/progress/78', { masteredAt: '2021-02-03' })
+  assert.deepEqual([(await put('none')).heldAt, (await put('learning')).masteredAt], [null, null])
+  let p = await put('memorized')
+  assert.deepEqual([p.heldAt, p.masteredAt], ['2020-01-05', null])
+  p = await put('mastered')
+  assert.deepEqual([p.heldAt, p.masteredAt], ['2020-01-05', '2021-02-03'])
+  await put('none')
+  await pg.query('update progress set left_on = left_on - 7 where surah = 78 and left_on is not null')
+  p = await put('mastered')
+  assert.deepEqual([p.heldAt, p.masteredAt], [today, today])
+})
+
+test('dates have to make sense', async () => {
+  const { c } = await user()
+  const set = async (d) => (await c('PATCH', '/progress/1', d)).status
+  await c('PUT', '/progress', { surahs: [1], status: 'mastered' })
+  assert.deepEqual([await set({ heldAt: '0002-03-15' }), await set({ heldAt: '1899-12-31' }), await set({ masteredAt: '2020-01-01' })], [400, 400, 400])
+  assert.deepEqual([await set({ heldAt: '2019-01-01' }), await set({ masteredAt: '2020-01-01' }), await set({ heldAt: '2020-01-02' })], [200, 200, 400])
+  // Memorized before the app: that date is not known, so it cannot be too late.
+  await c('POST', '/setup', { surahs: [2], parts: [] })
+  await c('PUT', '/progress', { surahs: [2], status: 'mastered' })
+  assert.equal((await c('PATCH', '/progress/2', { masteredAt: '2018-01-01' })).status, 200)
+})
+
+test('reviewed today counts once and can be taken back', async () => {
+  const { c } = await user()
+  const all = await Promise.all([1, 2, 3].map(() => c('POST', '/progress/2/review')))
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200])
+  let p = surah((await c('GET', '/state')).body, 2)
+  assert.deepEqual([p.reviews, p.marked, p.lastReview], [1, true, today])
+  // A review that came from a task is not the mark's to remove.
+  const { tasks } = (await c('POST', '/tasks', { kind: 'review', surah: 2, from: 2, to: 2, ...on(0) })).body
+  await c('PUT', `/tasks/${tasks[0].id}/done`, { done: true })
+  p = surah((await c('DELETE', '/progress/2/review')).body, 2)
+  assert.deepEqual([p.reviews, p.marked], [1, false])
+})
+
+test('undoing a hifz tick puts the surah back, unless something else keeps it', async () => {
+  const { c } = await user()
+  const add = async (page) => (await c('POST', '/tasks', { kind: 'hifz', surah: 2, from: page, to: page, ...on(0) })).body.tasks.find((t) => t.from === page).id
+  const tick = async (id, done) => surah((await c('PUT', `/tasks/${id}/done`, { done })).body, 2).status
+  const a = await add(2), b = await add(3)
+  assert.deepEqual([await tick(a, true), await tick(a, false)], ['learning', 'none'])
+  assert.deepEqual([await tick(a, true), await tick(b, true), await tick(a, false), await tick(b, false)], ['learning', 'learning', 'learning', 'none'])
+  // A part noted by hand, or a status chosen by hand, stays.
+  await tick(a, true)
+  await c('PUT', '/progress/2/part', { from: 1, to: 5 })
+  assert.equal(await tick(a, false), 'learning')
+  await c('PUT', '/progress', { surahs: [2], status: 'none' })
+  await tick(a, true)
+  for (const status of ['memorized', 'learning']) await c('PUT', '/progress', { surahs: [2], status })
+  assert.equal(await tick(a, false), 'learning')
+})
+
+test('a task planned for another week cannot be ticked now', async () => {
+  const { c } = await user()
+  await c('POST', '/tasks', { kind: 'hifz', surah: 2, from: 2, to: 2, ...on(14), repeats: false })
+  await c('POST', '/tasks', { kind: 'hifz', surah: 2, from: 3, to: 3, ...on(14) })
+  const { rows } = await pg.query("select id from tasks where starts is not null and user_id = (select user_id from tasks order by created_at desc limit 1)")
+  assert.equal(rows.length, 2)
+  for (const { id } of rows) assert.equal((await c('PUT', `/tasks/${id}/done`, { done: true })).status, 409)
+})
+
+test('odd input is refused, not a server failure', async () => {
+  const { c } = await user()
+  const id = '-'.repeat(36), screen = '393x852'
+  const answers = await Promise.all([
+    c('PATCH', '/me', { name: 'a\0b' }), c('PATCH', '/progress/1', { note: 'a\0b' }), c('POST', '/feedback', { kind: 'idea', body: 'a\0b', screen }),
+    c('PUT', `/tasks/${id}/done`, { done: true }), c('PUT', `/tasks/${id}/move`, { date: today }), c('DELETE', `/tasks/${id}`), c('GET', '/history?from=0000-01-01&to=0000-01-20'),
+  ])
+  assert.deepEqual(answers.map((r) => r.status), Array(7).fill(400))
+  const { c: a } = await admin()
+  assert.deepEqual([(await a('PUT', '/feedback/99999999999999999999', { done: true })).status, (await a('GET', '/users?q=%00')).status], [400, 400])
+})
+
+test('days follow the user, not the clock of the database', async () => {
+  const { c } = await user()
+  // Just after midnight where the user is, the day before at the server: added for today, so not missed yesterday.
+  const day = weekOf(today), { tasks } = (await c('POST', '/tasks', { kind: 'review', surah: 1, from: 1, to: 1, ...on(0) })).body
+  await pg.query('update tasks set created_at = $2, created_day = $3 where id = $1', [tasks[0].id, `${day}T22:30:00Z`, new Date(Date.parse(day) + 864e5).toISOString().slice(0, 10)])
+  assert.equal((await c('GET', `/history?from=${day}&to=${day}`)).body.items.some((i) => i.type === 'missed'), false)
+})
+
+test('losing the database in the middle of a transaction fails that request only', async () => {
+  // Just enough of PostgreSQL's protocol to accept a connection, then drop it.
+  const message = (type, body = Buffer.alloc(0)) => { const h = Buffer.alloc(5); h.write(type); h.writeInt32BE(body.length + 4, 1); return Buffer.concat([h, body]) }
+  const ready = message('Z', Buffer.from('I'))
+  const server = net.createServer((s) => {
+    let greeted = false
+    s.on('error', () => {})
+    s.on('data', (d) => {
+      if (!greeted) { greeted = true; return s.write(Buffer.concat([message('R', Buffer.alloc(4)), ready])) }
+      if (d.includes('drop')) return s.resetAndDestroy()
+      if (d[0] === 0x58) return s.end() // goodbye
+      s.write(Buffer.concat([message('C', Buffer.from('OK\0')), ready]))
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const lost = connect(`postgres://u:p@127.0.0.1:${server.address().port}/x`)
+  await assert.rejects(lost.tx((c) => c.query('drop')))
+  await lost.tx((c) => c.query('fine'))
+  await lost.close()
+  server.close()
+})
+
+test('a backup holds everything, replaces the oldest, and can be put back', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rafeeq-'))
+  const fill = new PGlite(), empty = { query: (s, p) => p ? fill.query(s, p) : fill.exec(s).then((r) => r.at(-1)), tx: (fn) => fill.transaction(fn) }
+  try {
+    const { c } = await user()
+    await c('PUT', '/progress', { surahs: [36], status: 'mastered' })
+    await c('PATCH', '/progress/36', { note: 'سطر\nثانٍ "مع" \\ و\tمسافة' })
+    await c('POST', '/feedback', { kind: 'idea', body: 'فكرة', screen: '393x852' })
+    for (let i = 0; i <= KEEP; i++) await backup(db, dir, new Date(Date.UTC(2026, 0, 1 + i * 7)))
+    const files = fs.readdirSync(dir)
+    assert.equal(files.length, KEEP)
+    assert.equal(files[0], 'rafeeq-2026-01-08.gz')
+    const file = path.join(dir, files.at(-1))
+    assert.equal(readBackup(file).get('users').length, (await pg.query('select 1 from users')).rows.length)
+
+    await restore(empty, file)
+    const dump = async (x) => { const out = {}; for (const [, t] of schema.matchAll(/^create table if not exists (\w+)/gm)) out[t] = (await x.query(`select to_json(t)::text as r from ${t} t order by 1`)).rows; return out }
+    assert.deepEqual(await dump(fill), await dump(pg))
+    // New rows go on after the restored ones.
+    await fill.query("insert into feedback (user_id, kind, body) select id, 'idea', 'x' from users limit 1")
+    await assert.rejects(restore(empty, file), /not empty/)
+    await restore(empty, file, { replace: true })
+    assert.deepEqual(await dump(fill), await dump(pg))
+
+    // Cut short or damaged: refused, and what is there stays.
+    fs.writeFileSync(path.join(dir, 'half.gz'), fs.readFileSync(file).subarray(0, 200))
+    await assert.rejects(restore(empty, path.join(dir, 'half.gz'), { replace: true }))
+    assert.deepEqual(await dump(fill), await dump(pg))
+
+    // The weekly check: due now, then not again. A failure is reported and deletes nothing.
+    const failures = [], names = () => fs.readdirSync(dir).filter((f) => f.startsWith('rafeeq'))
+    await startBackups({ db: { tx: async () => { throw new Error('down') } }, dir, report: (...x) => failures.push(x) })()
+    assert.deepEqual([failures.length, names()], [1, files])
+    await startBackups({ db, dir, report: assert.fail })()
+    const after = names()
+    assert.deepEqual([after.length, after.at(-1)], [KEEP, `rafeeq-${new Date().toISOString().slice(0, 10)}.gz`])
+    await startBackups({ db: null, dir, report: assert.fail })()
+  } finally { await fill.close(); fs.rmSync(dir, { recursive: true }); await pg.query('delete from feedback') }
+})
+
 test('surahs memorized before the app are held, but are not today\'s work', async () => {
   const { c } = await user()
   const put = async (surahs, status) => (await c('PUT', '/progress', { surahs, status })).body
@@ -125,6 +279,10 @@ test('surahs memorized before the app are held, but are not today\'s work', asyn
   assert.deepEqual([surah(s, 2).before, surah(s, 2).heldAt], [false, '2015-06-01'])
   await setup([4])
   assert.equal(surah(await put([4], 'none'), 4).before, false)
+  // Back by mistake within a week, it is an old one again; later on it is new work.
+  assert.equal(surah(await put([4], 'memorized'), 4).before, true)
+  await put([4], 'none')
+  await pg.query('update progress set left_on = left_on - 7 where surah = 4 and left_on is not null')
   assert.equal(surah(await put([4], 'memorized'), 4).before, false)
   assert.deepEqual(await held(), [3, 4])
 })
@@ -200,7 +358,7 @@ test('a task moves to another day, with this week\'s tick and without changing t
   const add = async (surah, page, day) => (await c('POST', '/tasks', { kind: 'review', surah, from: page, to: page, ...on(day) })).body.tasks.find((t) => t.surah === surah && t.day === day).id
   const move = (id, n, who = c) => who('PUT', `/tasks/${id}/move`, { date: shift(n) })
   const a = await add(1, 1, 0), b = await add(78, 582, 2)
-  await pg.query('update tasks set created_at = $2 where id = any($1)', [[a, b], shift(-7)])
+  await pg.query('update tasks set created_day = $2 where id = any($1)', [[a, b], shift(-7)])
   await c('PUT', `/tasks/${a}/done`, { done: true })
   await move(a, 5)
   let s = (await move(b, 5)).body
@@ -238,7 +396,7 @@ test('tasks can be planned ahead, once or every week from a date', async () => {
   for (const n of [-1, 500]) assert.equal((await add(n, true)).status, 400)
   // In its own week it is in the schedule. Once past it was missed that week only.
   assert.deepEqual((await add(4, false, { surah: 1, from: 1, to: 1 })).body.tasks.map((t) => [t.date, t.repeats]), [[at(4), false]])
-  await pg.query("update tasks set starts = starts - 14, created_at = created_at - interval '30 days' where from_page = 582 and not repeats and starts = $1", [at(9)])
+  await pg.query("update tasks set starts = starts - 14, created_day = created_day - 30 where from_page = 582 and not repeats and starts = $1", [at(9)])
   assert.deepEqual((await planned(-7, -1)).map((i) => i.slice(0, 3)), [[at(-5), 'missed', 582]])
   assert.deepEqual((await planned(-14, -8)), [])
 })
@@ -494,9 +652,9 @@ test('history shows finished, missed and deleted tasks by day', async () => {
   const add = async (surah, page, day) => (await c('POST', '/tasks', { kind: 'hifz', surah, from: page, to: page, ...on(day) })).body.tasks.find((t) => t.surah === surah).id
   const done = await add(1, 1, 0), gone = await add(78, 582, 2), late = await add(67, 562, 3)
   // Created two weeks ago; the week before last: one finished, one finished then deleted, one missed.
-  await pg.query('update tasks set created_at = $2 where id = any($1)', [[done, gone, late], shift(-14)])
+  await pg.query('update tasks set created_day = $2 where id = any($1)', [[done, gone, late], shift(-14)])
   await pg.query('insert into task_done (task_id, week, day) values ($1, $3, $4), ($2, $3, $5)', [done, gone, shift(-14), shift(-14), shift(-11)])
-  await pg.query('update tasks set deleted_at = $2 where id = $1', [gone, shift(-10)])
+  await pg.query('update tasks set deleted_at = $2::date, deleted_day = $2 where id = $1', [gone, shift(-10)])
   await c('POST', '/progress/2/review'); await c('POST', '/progress/2/review')
   const get = async (who, from, to) => (await who('GET', `/history?from=${from}&to=${to}`))
   const { items } = (await get(c, shift(-14), shift(-8))).body
@@ -504,7 +662,7 @@ test('history shows finished, missed and deleted tasks by day', async () => {
   // The deleted task is not reported as missed later on.
   assert.deepEqual((await get(c, shift(-7), shift(-1))).body.items.map((i) => [i.type, i.surah]), [['missed', 1], ['missed', 67]])
   const now = (await get(c, today, today)).body.items
-  assert.deepEqual(now.filter((i) => i.type === 'review'), [{ day: today, type: 'review', surah: 2, times: 2 }])
+  assert.deepEqual(now.filter((i) => i.type === 'review'), [{ day: today, type: 'review', surah: 2, times: 1 }])
   assert.equal(now.some((i) => i.type === 'missed'), false)
   assert.deepEqual((await get(other.c, shift(-14), today)).body.items, [])
   assert.equal((await get(c, today, shift(-14))).status, 400)

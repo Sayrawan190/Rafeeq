@@ -13,6 +13,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server ./server
 COPY --from=build /app/shared ./shared
 COPY --from=build /app/web/dist ./web/dist
+COPY --from=build /app/scripts/backup.mjs ./scripts/
+RUN mkdir backups && chown node:node backups
 USER node
 EXPOSE 3000
 CMD ["node", "server/index.js"]

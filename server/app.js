@@ -10,7 +10,7 @@ import { COUNTS, PAIRS, POINTS, weekOf } from './duel.js'
 import { cleanPlace, createErrorLog, describeDevice } from './errors.js'
 import { DUE } from './tasks.js'
 import { createNotifier, isPushService, isTimeZone, TYPES } from './notify.js'
-import { background, body, fail, hashToken, int, isDate, newToken, params, str } from './util.js'
+import { background, body, fail, hashToken, int, isDate, newToken, params, str, TZ } from './util.js'
 
 const SURAHS = JSON.parse(fs.readFileSync(new URL('../shared/surahs.json', import.meta.url), 'utf8'))
 const AYAT = JSON.parse(fs.readFileSync(new URL('../shared/ayat.json', import.meta.url), 'utf8'))
@@ -22,19 +22,22 @@ const MAX_RIVALS = 20
 const INVITE_DAYS = 7
 const MAX_DEVICES = 10
 
-const uuid = { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }
+/** Marking a surah again within this many days brings back the dates it had. */
+const KEEP_DATES = 7
+
+const uuid = { type: 'string', pattern: '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' }
 const username = { type: 'string', pattern: '^[A-Za-z0-9_]{3,20}$' }
 const status = { enum: ['none', 'learning', 'memorized', 'mastered'] }
 /** Width and height of the window, and whether it is used by touch. */
 const screen = { type: 'string', pattern: '^[0-9]{1,5}x[0-9]{1,5}( touch)?$' }
 
 const STATE = `select json_build_object(
-  'user', (select json_build_object('name', name, 'username', username, 'onboarded', onboarded, 'email', email, 'phone', phone, 'theme', theme, 'goal', weekly_goal, 'lastPage', last_page, 'notifyOff', notify_off, 'remindHour', remind_hour) from users where id = $1),
+  'user', (select json_build_object('id', id, 'name', name, 'username', username, 'onboarded', onboarded, 'email', email, 'phone', phone, 'theme', theme, 'goal', weekly_goal, 'lastPage', last_page, 'notifyOff', notify_off, 'remindHour', remind_hour) from users where id = $1),
   'progress', (select coalesce(json_agg(json_build_object('surah', s, 'status', coalesce(p.status, 'none'), 'heldAt', p.held_at, 'before', coalesce(p.held_before, false), 'from', p.from_ayah, 'to', p.to_ayah, 'masteredAt', p.mastered_at,
-      'note', coalesce(p.note, ''), 'lastReview', r.last, 'reviews', coalesce(r.n, 0))), '[]')
+      'note', coalesce(p.note, ''), 'lastReview', r.last, 'reviews', coalesce(r.n, 0), 'marked', coalesce(r.marked, false))), '[]')
     from generate_series(1, 114) s
     left join progress p on p.user_id = $1 and p.surah = s
-    left join (select surah, max(day) last, count(*)::int n from reviews where user_id = $1 group by surah) r on r.surah = s
+    left join (select surah, max(day) last, count(*)::int n, bool_or(day = $3::date and task_id is null) marked from reviews where user_id = $1 group by surah) r on r.surah = s
     where p.surah is not null or r.surah is not null),
   'tasks', (select coalesce(json_agg(json_build_object('id', t.id, 'kind', t.kind, 'surah', t.surah, 'from', t.from_page, 'to', t.to_page, 'day', t.day,
       'date', $2::date + t.day, 'repeats', t.repeats, 'done', d.task_id is not null) order by t.day, t.created_at), '[]')
@@ -74,6 +77,23 @@ const REQUESTS = `select
   (select coalesce(json_agg(u.username order by r.created_at desc), '[]') from rivals r join users u on u.id = r.rival_id
     where r.user_id = $1 and not exists (select 1 from rivals m where m.rival_id = $1 and m.user_id = r.rival_id)) as outgoing`
 
+// What a surah's dates were before a change of status, also when it left that status not long ago.
+const RECENT = `progress.left_on > $4::date - ${KEEP_DATES}`
+const WAS_HELD = `coalesce(progress.held_at, case when ${RECENT} then progress.kept_held end)`
+const WAS_BEFORE = `(${WAS_HELD} is not null and coalesce(case when progress.held_at is not null then progress.held_before else progress.kept_before end, false))`
+const WAS_MASTERED = `coalesce(progress.mastered_at, case when ${RECENT} then progress.kept_mastered end)`
+const SET_STATUS = `insert into progress (user_id, surah, status, held_at, mastered_at)
+  select $1, s, $3, case when $3 in ('memorized', 'mastered') then $4::date end, case when $3 = 'mastered' then $4::date end from unnest($2::int[]) s
+  on conflict (user_id, surah) do update set status = excluded.status,
+    from_ayah = case when excluded.status = 'learning' then progress.from_ayah end, to_ayah = case when excluded.status = 'learning' then progress.to_ayah end,
+    held_at = case when excluded.held_at is not null then coalesce(${WAS_HELD}, excluded.held_at) end,
+    held_before = excluded.held_at is not null and ${WAS_BEFORE},
+    mastered_at = case when excluded.mastered_at is not null then greatest(coalesce(${WAS_MASTERED}, excluded.mastered_at), case when not ${WAS_BEFORE} then coalesce(${WAS_HELD}, excluded.held_at) end) end,
+    kept_held = case when excluded.held_at is null then ${WAS_HELD} end,
+    kept_before = case when excluded.held_at is null then ${WAS_BEFORE} end,
+    kept_mastered = case when excluded.mastered_at is null then ${WAS_MASTERED} end,
+    left_on = case when (progress.held_at is not null and excluded.held_at is null) or (progress.mastered_at is not null and excluded.mastered_at is null) then $4::date else progress.left_on end`
+
 const dayBefore = (day) => new Date(Date.parse(day) - 864e5).toISOString().slice(0, 10)
 /** The weekly challenge between two people: this week, last week, and who won the finished ones. */
 function duel(weeks, today) {
@@ -97,6 +117,7 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
   const notifier = createNotifier({ db, send: push.send, report })
   const app = Fastify({ logger, trustProxy, bodyLimit: 64 * 1024 })
   app.decorate('notifier', notifier)
+  app.decorate('report', report)
   app.decorate('settled', async () => { await notifier.settled(); await bg.settled() })
   await app.register(cookie)
   await app.register(compress)
@@ -132,7 +153,7 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
     await db.query(`insert into sessions (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))`, [hashToken(token), userId, SESSION_DAYS])
     reply.setCookie(COOKIE, token, { ...cookieOpts, maxAge: SESSION_DAYS * 86400 })
   }
-  const state = async (userId, today) => (await db.query(STATE, [userId, weekOf(today)])).rows[0].state
+  const state = async (userId, today) => (await db.query(STATE, [userId, weekOf(today), today])).rows[0].state
   const signedIn = async (req) => {
     const token = req.cookies[COOKIE]
     return token ? (await db.query('select user_id from sessions where token_hash = $1 and expires_at > now()', [hashToken(token)])).rows[0]?.user_id : undefined
@@ -217,7 +238,7 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
         select w.week + t.day, 5, t.surah, json_build_object('day', w.week + t.day, 'type', 'missed', 'surah', t.surah, 'kind', t.kind, 'from', t.from_page, 'to', t.to_page)
           from tasks t cross join (select $4::date + 7 * n as week from generate_series(0, 7) n) w
           where t.user_id = $1 and w.week + t.day between $2::date and $3::date and w.week + t.day < $5::date and ${DUE('w.week + t.day')}
-            and w.week + t.day >= t.created_at::date and (t.deleted_at is null or t.deleted_at::date > w.week + t.day)
+            and w.week + t.day >= coalesce(t.created_day, (t.created_at at time zone '${TZ}')::date) and (t.deleted_at is null or coalesce(t.deleted_day, (t.deleted_at at time zone '${TZ}')::date) > w.week + t.day)
             and not exists (select 1 from task_done d where d.task_id = t.id and d.week = w.week)
         union all
         select w.week + t.day, 0, t.surah, json_build_object('day', w.week + t.day, 'type', 'planned', 'surah', t.surah, 'kind', t.kind, 'from', t.from_page, 'to', t.to_page, 'id', t.id, 'repeats', t.repeats)
@@ -311,14 +332,11 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
     })
 
     api.put('/progress', { schema: body({ surahs: { type: 'array', items: int(1, 114), minItems: 1, maxItems: 114, uniqueItems: true }, status }) }, async (req) => {
-      await db.query(`insert into progress (user_id, surah, status, held_at, mastered_at)
-        select $1, s, $3, case when $3 in ('memorized', 'mastered') then $4::date end, case when $3 = 'mastered' then $4::date end from unnest($2::int[]) s
-        on conflict (user_id, surah) do update set status = excluded.status,
-          held_before = excluded.held_at is not null and progress.held_at is not null and progress.held_before,
-          from_ayah = case when excluded.status = 'learning' then progress.from_ayah end, to_ayah = case when excluded.status = 'learning' then progress.to_ayah end,
-          held_at = case when excluded.held_at is not null then coalesce(progress.held_at, excluded.held_at) end,
-          mastered_at = case when excluded.mastered_at is not null then coalesce(progress.mastered_at, excluded.mastered_at) end`,
-      [req.userId, req.body.surahs, req.body.status, req.today])
+      await db.tx(async (c) => {
+        await c.query(SET_STATUS, [req.userId, req.body.surahs, req.body.status, req.today])
+        // Chosen by hand now, so undoing an old tick no longer changes it.
+        await c.query('update task_done d set began = false from tasks t where t.id = d.task_id and d.began and t.user_id = $1 and t.surah = any($2::int[])', [req.userId, req.body.surahs])
+      })
       return fresh(req)
     })
 
@@ -358,6 +376,11 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
     api.patch('/progress/:surah', { schema: { ...params({ surah: int(1, 114) }), ...body({ heldAt: str(10, 10), masteredAt: str(10, 10), note: str(0, 5000) }, []) } }, async (req) => {
       const { heldAt, masteredAt, note } = req.body
       for (const d of [heldAt, masteredAt]) if (d !== undefined && (!isDate(d) || d > req.today)) throw fail(400, 'تاريخ غير صحيح')
+      if (heldAt || masteredAt) {
+        const { rows: [p] } = await db.query('select case when not held_before then held_at::text end as held, mastered_at::text as mastered from progress where user_id = $1 and surah = $2', [req.userId, req.params.surah])
+        const held = heldAt ?? p?.held, mastered = p?.mastered && (masteredAt ?? p.mastered)
+        if (held && mastered && mastered < held) throw fail(400, 'تاريخ التثبيت لا يكون قبل تاريخ الحفظ')
+      }
       await db.query(`insert into progress (user_id, surah, note) values ($1, $2, coalesce($5, ''))
         on conflict (user_id, surah) do update set
           held_at = case when progress.held_at is not null then coalesce($3::date, progress.held_at) end,
@@ -367,8 +390,16 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
       return fresh(req)
     })
 
+    // "Reviewed today", marked on the surah itself: once a day however often it is pressed, and it can be taken back the same day.
     api.post('/progress/:surah/review', { schema: params({ surah: int(1, 114) }) }, async (req) => {
-      await db.query('insert into reviews (user_id, surah, day) values ($1, $2, $3)', [req.userId, req.params.surah, req.today])
+      await db.tx(async (c) => {
+        await c.query('select 1 from users where id = $1 for update', [req.userId])
+        await c.query('insert into reviews (user_id, surah, day) select $1::uuid, $2::int, $3::date where not exists (select 1 from reviews where user_id = $1 and surah = $2 and day = $3 and task_id is null)', [req.userId, req.params.surah, req.today])
+      })
+      return fresh(req)
+    })
+    api.delete('/progress/:surah/review', { schema: params({ surah: int(1, 114) }) }, async (req) => {
+      await db.query('delete from reviews where user_id = $1 and surah = $2 and day = $3 and task_id is null', [req.userId, req.params.surah, req.today])
       return fresh(req)
     })
 
@@ -378,11 +409,11 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
     const place = async (c, req, { kind, surah, from, to, date, repeats }) => {
       await c.query('select 1 from users where id = $1 for update', [req.userId])
       const week = weekOf(date), later = week > weekOf(req.today)
-      const { rows: [t] } = await c.query(`insert into tasks (user_id, kind, surah, from_page, to_page, day, repeats, starts, created_at)
-        select $1::uuid, $2::text, $3::int, $4::int, $5::int, $6::int, $7::boolean, $8::date, clock_timestamp()
+      const { rows: [t] } = await c.query(`insert into tasks (user_id, kind, surah, from_page, to_page, day, repeats, starts, created_at, created_day)
+        select $1::uuid, $2::text, $3::int, $4::int, $5::int, $6::int, $7::boolean, $8::date, clock_timestamp(), $10::date
         where not exists (select 1 from tasks t where t.user_id = $1 and t.kind = $2 and t.surah = $3 and t.from_page = $4 and t.to_page = $5 and t.day = $6 and t.deleted_at is null
           and ((t.repeats and $7) or ${DUE('$9::date')})) returning id`,
-      [req.userId, kind, surah, from, to, (Date.parse(date) - Date.parse(week)) / 864e5, repeats, repeats && !later ? null : date, date])
+      [req.userId, kind, surah, from, to, (Date.parse(date) - Date.parse(week)) / 864e5, repeats, repeats && !later ? null : date, date, req.today])
       if (!t) throw fail(409, 'هذه المهمة موجودة في جدولك لنفس اليوم')
       return t.id
     }
@@ -390,7 +421,7 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
     api.post('/tasks', { schema: body({ kind: { enum: ['hifz', 'tathbit', 'review'] }, surah: int(1, 114), from: int(1, 604), to: int(1, 604), date: str(10, 10), repeats: { type: 'boolean' } }) }, async (req) => {
       const t = req.body
       const s = SURAHS[t.surah - 1]
-      if (t.from > t.to || t.from < s.start || t.to > s.end) throw fail(400, `سورة ${s.name} من صفحة ${s.start} الى صفحة ${s.end}`)
+      if (t.from > t.to || t.from < s.start || t.to > s.end) throw fail(400, `سورة ${s.name} من صفحة ${s.start} إلى صفحة ${s.end}`)
       checkDay(req, t.date)
       await db.tx((c) => place(c, req, t))
       return fresh(req)
@@ -402,7 +433,7 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
       const { id } = req.params, { date } = req.body, week = weekOf(req.today)
       checkDay(req, date)
       await db.tx(async (c) => {
-        const { rows: [t] } = await c.query('update tasks set deleted_at = now() where id = $1 and user_id = $2 and deleted_at is null returning kind, surah, from_page as "from", to_page as "to", repeats', [id, req.userId])
+        const { rows: [t] } = await c.query('update tasks set deleted_at = now(), deleted_day = $3 where id = $1 and user_id = $2 and deleted_at is null returning kind, surah, from_page as "from", to_page as "to", repeats', [id, req.userId, req.today])
         if (!t) throw fail(404, 'المهمة غير موجودة')
         const moved = await place(c, req, { ...t, date })
         if (weekOf(date) !== week) return
@@ -414,24 +445,31 @@ export async function buildApp({ db, google, appUrl = null, secureCookie = true,
 
     api.delete('/tasks/:id', { schema: params({ id: uuid }) }, async (req) => {
       // Kept but hidden, so days already worked still count.
-      await db.query('update tasks set deleted_at = now() where id = $1 and user_id = $2 and deleted_at is null', [req.params.id, req.userId])
+      await db.query('update tasks set deleted_at = now(), deleted_day = $3 where id = $1 and user_id = $2 and deleted_at is null', [req.params.id, req.userId, req.today])
       return fresh(req)
     })
 
     api.put('/tasks/:id/done', { schema: { ...params({ id: uuid }), ...body({ done: { type: 'boolean' } }) } }, async (req) => {
       const week = weekOf(req.today)
       const finished = await db.tx(async (c) => {
-        const { rows: [t] } = await c.query('select id, kind, surah, from_page, to_page from tasks where id = $1 and user_id = $2 and deleted_at is null for update', [req.params.id, req.userId])
+        const { rows: [t] } = await c.query(`select id, kind, surah, from_page, to_page, ${DUE('$3::date + t.day')} as due from tasks t where id = $1 and user_id = $2 and deleted_at is null for update`, [req.params.id, req.userId, week])
         if (!t) throw fail(404, 'المهمة غير موجودة')
         if (!req.body.done) {
-          await c.query('delete from task_done where task_id = $1 and week = $2', [t.id, week])
+          const { rows: [gone] } = await c.query('delete from task_done where task_id = $1 and week = $2 returning began', [t.id, week])
           await c.query('delete from reviews where task_id = $1 and week = $2', [t.id, week])
+          if (!gone?.began) return
+          // The surah goes back to where it was, unless another finished task still speaks for it.
+          const { rows: other } = await c.query(`update task_done d set began = true from (select d.task_id, d.week from task_done d join tasks t on t.id = d.task_id where t.user_id = $1 and t.surah = $2 and t.kind = 'hifz' limit 1) x
+            where d.task_id = x.task_id and d.week = x.week returning 1`, [req.userId, t.surah])
+          if (!other.length) await c.query("update progress set status = 'none' where user_id = $1 and surah = $2 and status = 'learning' and to_ayah is null", [req.userId, t.surah])
           return
         }
+        if (!t.due) throw fail(409, 'هذه المهمة ليست من مهام هذا الأسبوع')
         const { rows: added } = await c.query('insert into task_done (task_id, week, day) values ($1, $2, $3) on conflict do nothing returning 1', [t.id, week, req.today])
         if (t.kind === 'hifz') {
-          await c.query(`insert into progress (user_id, surah, status) values ($1, $2, 'learning')
-            on conflict (user_id, surah) do update set status = 'learning' where progress.status = 'none'`, [req.userId, t.surah])
+          const { rows: began } = await c.query(`insert into progress (user_id, surah, status) values ($1, $2, 'learning')
+            on conflict (user_id, surah) do update set status = 'learning' where progress.status = 'none' returning 1`, [req.userId, t.surah])
+          if (began.length) await c.query('update task_done set began = true where task_id = $1 and week = $2', [t.id, week])
         } else {
           await c.query('insert into reviews (user_id, surah, day, task_id, week) values ($1, $2, $3, $4, $5) on conflict do nothing', [req.userId, t.surah, req.today, t.id, week])
         }

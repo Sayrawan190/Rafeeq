@@ -35,7 +35,7 @@ export function createErrorLog({ db, bg, dist }) {
   return {
     /** source: 'app' for the browser, 'server' for this process. */
     add: ({ source, message, detail = '', place = '', status = null, userId = null, device = '' }) => bg.run(async () => {
-      const text = String(message).slice(0, 500), stack = (await readable(String(detail))).slice(0, 4000)
+      const text = String(message).replaceAll('\0', '').slice(0, 500), stack = (await readable(String(detail))).replaceAll('\0', '').slice(0, 4000)
       const key = createHash('sha256').update([source, place, text.replace(/\d+/g, '0')].join('\n')).digest('hex').slice(0, 16)
       await db.query(`with again as (update errors set times = times + 1, last_at = now(), detail = $4, device = $8
           where id = (select id from errors where key = $1::text and user_id is not distinct from $7::uuid and fixed_at is null and last_at > now() - interval '1 hour' order by id desc limit 1) returning 1)

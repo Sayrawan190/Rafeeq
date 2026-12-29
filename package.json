@@ -11,6 +11,8 @@
     "build": "tsc -p web && vite build web",
     "start": "node server/index.js",
     "test": "node --test server/",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/backup.mjs restore",
     "mock": "node scripts/mock.mjs",
     "mock:clear": "node scripts/mock.mjs clear",
     "quran:build": "node scripts/build-quran.mjs"

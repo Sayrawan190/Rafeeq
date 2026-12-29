@@ -23,8 +23,11 @@ npm run dev
 
 ```
 docker build -t rafeeq .
-docker run -d --name rafeeq --restart unless-stopped --env-file .env -p 127.0.0.1:3000:3000 rafeeq
+mkdir -p backups && sudo chown 1000:1000 backups
+docker run -d --name rafeeq --restart unless-stopped --env-file .env --network host -e HOST=127.0.0.1 -v "$PWD/backups:/app/backups" rafeeq
 ```
+
+`--network host` لأن قاعدة البيانات على السيرفر نفسه (`localhost:5432` في `DATABASE_URL`)، و`-v` ليبقى مجلد النسخ الاحتياطي على السيرفر عند تحديث التطبيق.
 
 أو بـ Node (الإصدار 20.12 أو أحدث، ويُفضّل 24):
 
@@ -68,6 +71,18 @@ location / {
 لا تعرض اللوحة، ولا يرسل لها الخادم، أي شيء عن حفظ شخص أو قراءته أو ملاحظاته أو بريده أو جواله. حافظ على هذا عند إضافة شيء إليها (`server/admin.js`).
 
 الأيام تبدأ عند منتصف الليل بتوقيت الرياض، وحساب النشطين يبدأ من أول تشغيل لهذه النسخة.
+
+## النسخ الاحتياطي
+
+الخادم يحفظ نسخة كاملة من قاعدة البيانات كل أسبوع في مجلد `backups`، باسم `rafeeq-<التاريخ>.gz`. يتأكد من سلامة النسخة الجديدة أولاً، ثم يحذف القديم ويبقي آخر 4. وإذا فشل النسخ لا يُحذف شيء، ويظهر الخطأ في لوحة التحكم.
+
+- نسخة الآن: `npm run backup`
+- استرجاع نسخة إلى قاعدة فارغة: `npm run restore -- backups/rafeeq-<التاريخ>.gz`
+- استرجاعها مكان البيانات الموجودة: أضف `--replace` في آخر الأمر. يحفظ الموجود أولاً في `backups/before-restore`، ثم يستبدله كله.
+
+أوقف التطبيق قبل الاسترجاع وشغّله بعده. ومع Docker استبدل `npm run backup` بـ `docker exec rafeeq node scripts/backup.mjs`، و`npm run restore --` بـ `docker exec rafeeq node scripts/backup.mjs restore`.
+
+النسخة فيها أسماء المستخدمين وبريدهم وملاحظاتهم، فلا ترفعها إلى GitHub ولا ترسلها لأحد. وهي على نفس جهاز القاعدة، فانقل منها نسخة إلى جهاز آخر من وقت لآخر. لتغيير المجلد: `BACKUP_DIR` في `.env`.
 
 ## التثبيت والإشعارات
 

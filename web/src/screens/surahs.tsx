@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, EllipsisVertical, Search, X } from 'lucide-react'
+import { Bookmark, Check, EllipsisVertical, Search, X } from 'lucide-react'
 import type { Status } from '../api'
 import { ago, fmtDay, isoDay, latinDigits, STATUS, SURAHS } from '../lib'
 import { go } from '../router'
@@ -32,7 +32,7 @@ export function Surahs() {
     <>
       <header className="page-head"><h1>السور</h1><p>اضغط على السورة لقراءتها، وعلى النقاط لتحديد حفظك</p></header>
       <div className="tools">
-        <label className="field search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث باسم السورة او رقمها" aria-label="بحث" /></label>
+        <label className="field search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث باسم السورة أو رقمها" aria-label="بحث" /></label>
         <div className="chips">
           {FILTERS.map(([k, label]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label} <small>{SURAHS.filter((s) => match(s.n, k)).length}</small></button>)}
         </div>
@@ -86,16 +86,53 @@ function Part({ n }: { n: number }) {
   )
 }
 
+/** Holds what is being typed for a surah until it is time to save it, and sends it at once if the sheet or the app is closed first. */
+function useLater(n: number, field: 'note' | 'heldAt' | 'masteredAt') {
+  const { act } = useStore()
+  const waiting = useRef<string | null>(null)
+  const send = async (now = false) => {
+    const v = waiting.current
+    waiting.current = null
+    if (v === null || await act('PATCH', `/progress/${n}`, { [field]: v }, undefined, now)) return true
+    if (now) waiting.current ??= v // tried again when the person is back
+    return false
+  }
+  const latest = useRef(send)
+  latest.current = send
+  useEffect(() => {
+    const leave = (e: Event) => { if (e.type === 'pagehide' || document.hidden) latest.current(true) }
+    addEventListener('pagehide', leave)
+    document.addEventListener('visibilitychange', leave)
+    return () => { removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', leave); latest.current() }
+  }, [])
+  return { hold: (v: string | null) => { waiting.current = v }, send }
+}
+
+/** Saved when the person is done with it: while a date is being typed it passes through dates nobody meant. */
+function DateField({ n, field, label, value, min }: { n: number; field: 'heldAt' | 'masteredAt'; label: string; value: string; min?: string }) {
+  const [typed, setTyped] = useState(value)
+  const { hold, send } = useLater(n, field)
+  useEffect(() => setTyped(value), [value])
+  const save = async () => { if (!typed || !(await send())) setTyped(value) }
+  return (
+    <label><span className="mini-label green">{label}</span><span className="field"><input type="date" min={min} max={isoDay()} value={typed}
+      onChange={(e) => { const v = e.target.value; setTyped(v); hold(v && v !== value ? v : null) }} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') save() }} /></span></label>
+  )
+}
+
 export function SurahSheet({ n, onClose }: { n: number; onClose: () => void }) {
   const { d, act, toast, openAdd } = useStore()
   const s = SURAHS[n - 1], p = d.of(n)
   const [note, setNote] = useState(p.note)
-  const pending = useRef<string | null>(null)
-  const flush = () => { const v = pending.current; pending.current = null; if (v !== null) act('PATCH', `/progress/${n}`, { note: v }) }
-  const flushRef = useRef(flush)
-  flushRef.current = flush
-  useEffect(() => { const t = setTimeout(() => flushRef.current(), 900); return () => clearTimeout(t) }, [note])
-  useEffect(() => () => flushRef.current(), [])
+  const later = useLater(n, 'note')
+  useEffect(() => { const t = setTimeout(() => later.send(), 900); return () => clearTimeout(t) }, [note])
+  // A second tap of a quick double tap would undo the first.
+  const marked = useRef(0)
+  const mark = () => {
+    if (Date.now() - marked.current < 800) return
+    marked.current = Date.now()
+    act(p.marked ? 'DELETE' : 'POST', `/progress/${n}/review`, undefined, p.marked ? 'أُلغيت مراجعة اليوم' : `سُجّلت مراجعة سورة ${s.name}`)
+  }
   const setStatus = (status: Status) => {
     if (status === p.status) return
     const text = status === 'memorized' && p.status !== 'mastered' ? `مبارك! أُضيفت سورة ${s.name} إلى إنجازاتك` : status === 'mastered' ? `مبارك تثبيت سورة ${s.name}` : undefined
@@ -105,19 +142,19 @@ export function SurahSheet({ n, onClose }: { n: number; onClose: () => void }) {
     <Modal kind="sheet" label={`سورة ${s.name}`} onClose={onClose}>
       <span className="grab" />
       <header className="sheet-head"><h2>سورة {s.name}</h2><div className="sheet-close"><button aria-label="إغلاق" onClick={onClose}><X strokeWidth={3} /></button></div></header>
-      <p className="muted">{s.makki ? 'مكية' : 'مدنية'} · {s.ayat} آية · من صفحة {s.start} الى {s.end} · الجزء {s.juz}</p>
+      <p className="muted">{s.makki ? 'مكية' : 'مدنية'} · {s.ayat} آية · من صفحة {s.start} إلى {s.end} · الجزء {s.juz}</p>
       <div className="pills four" role="group" aria-label="الحالة">
         {(Object.keys(STATUS) as Status[]).map((k) => <button key={k} aria-pressed={p.status === k} onClick={() => setStatus(k)}>{STATUS[k]}</button>)}
       </div>
       {p.status === 'learning' && <Part n={n} />}
       <div className="split"><span><small>آخر مراجعة</small>{p.lastReview ? `${fmtDay(p.lastReview)} · ${p.reviews} مرة` : 'لم تُسجّل'}</span>
-        <button className="btn-small" onClick={() => act('POST', `/progress/${n}/review`, undefined, `سُجّلت مراجعة سورة ${s.name}`)}>راجعتها اليوم</button></div>
+        <button className="btn-small mark" aria-pressed={p.marked} onClick={mark}>{p.marked && <Check strokeWidth={3} />}راجعتها اليوم</button></div>
       {p.heldAt && <div className="two">
-        <label><span className="mini-label green">تاريخ الحفظ</span><span className="field"><input type="date" max={isoDay()} value={p.before ? '' : p.heldAt} onChange={(e) => e.target.value && act('PATCH', `/progress/${n}`, { heldAt: e.target.value })} /></span></label>
-        {p.masteredAt && <label><span className="mini-label green">تاريخ التثبيت</span><span className="field"><input type="date" max={isoDay()} value={p.masteredAt} onChange={(e) => e.target.value && act('PATCH', `/progress/${n}`, { masteredAt: e.target.value })} /></span></label>}
+        <DateField n={n} field="heldAt" label="تاريخ الحفظ" value={p.before ? '' : p.heldAt} />
+        {p.masteredAt && <DateField n={n} field="masteredAt" label="تاريخ التثبيت" value={p.masteredAt} min={p.before ? undefined : p.heldAt} />}
       </div>}
       {p.before && <p className="muted">محفوظة من قبل. إن عرفت تاريخ حفظها فاكتبه، وإلا فاتركه فارغاً.</p>}
-      <NoteField label="المتشابهات وملاحظات الأخطاء" value={note} placeholder="مثال: الآية 12 تشتبه مع ..." onChange={(v) => { pending.current = v; setNote(v) }} onFull={() => toast('وصلت الملاحظة إلى أقصى طول')} />
+      <NoteField label="المتشابهات وملاحظات الأخطاء" value={note} placeholder="مثال: الآية 12 تشتبه مع ..." onChange={(v) => { later.hold(v); setNote(v) }} onFull={() => toast('وصلت الملاحظة إلى أقصى طول')} />
       <div className="two">
         <button className="btn-line" onClick={() => { onClose(); go(`/read/${s.start}`) }}>اقرأ السورة</button>
         <button className="btn-line" onClick={() => { onClose(); openAdd({ surah: n }) }}>أضفها إلى جدولي</button>

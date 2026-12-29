@@ -1,11 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { body, fail, hashToken, newToken, params, str } from './util.js'
+import { body, fail, hashToken, int, newToken, params, str, TZ } from './util.js'
 
 const COOKIE = 'rafeeq_admin'
 const HOURS = 12
 const LIST = 200
-/** Days on the dashboard turn over at midnight here. */
-const TZ = 'Asia/Riyadh'
+/** Days on the dashboard turn over at midnight in TZ. */
 const day = (at) => `(${at} at time zone '${TZ}')::date`
 const digest = (s) => createHash('sha256').update(s).digest()
 
@@ -79,7 +78,7 @@ export async function adminRoutes(app, { db, password, cookieOpts, limit }) {
       return { ...x, ping: Math.round(ping), uptime: Math.round(process.uptime()), memory: process.memoryUsage().rss }
     })
     admin.get('/feedback', feedback)
-    admin.put('/feedback/:id', { schema: { ...params({ id: { type: 'integer', minimum: 1 } }), ...body({ done: { type: 'boolean' } }) } }, async (req) => {
+    admin.put('/feedback/:id', { schema: { ...params({ id: int(1, Number.MAX_SAFE_INTEGER) }), ...body({ done: { type: 'boolean' } }) } }, async (req) => {
       await db.query('update feedback set done_at = case when $2 then now() end where id = $1', [req.params.id, req.body.done])
       return feedback()
     })

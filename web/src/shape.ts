@@ -15,7 +15,7 @@ export const shapeOf = ({ user, tasks }: State): Partial<Shape> => ({ theme: use
 
 /** Stand-in data of the same shape. Drawn under .bones, where its words turn into grey bars. */
 export const boneState = ({ days, page, theme }: Shape): State => ({
-  user: { name: 'رفيق', username: 'rafeeq', onboarded: true, email: '', phone: '', theme, goal: 5, lastPage: page ? 582 : null, notifyOff: [], remindHour: 20 },
+  user: { id: '', name: 'رفيق', username: 'rafeeq', onboarded: true, email: '', phone: '', theme, goal: 5, lastPage: page ? 582 : null, notifyOff: [], remindHour: 20 },
   progress: [], activity: [], bookmarks: [], requests: 0,
   tasks: days.flatMap((n, day) => Array.from({ length: n }, (_, i) => ({ id: `${day}-${i}`, kind: 'hifz' as const, surah: 78, from: 582, to: 583, day, date: isoDay(addDays(weekStart(), day)), repeats: true, done: false }))),
 })

@@ -1,4 +1,6 @@
+import path from 'node:path'
 import { buildApp } from './app.js'
+import { startBackups } from './backup.js'
 import { connect, schema } from './db.js'
 import { googleAuth } from './google.js'
 import { pushKeys, startReminders, webPush } from './notify.js'
@@ -31,5 +33,6 @@ await app.listen({ port, host: env.HOST || (prod ? '0.0.0.0' : '127.0.0.1') })
 if (!env.ADMIN_PASSWORD?.trim()) console.warn('ADMIN_PASSWORD is missing: the dashboard at /admin stays closed')
 else if (env.ADMIN_PASSWORD.trim().length < 10) console.warn('ADMIN_PASSWORD is short: use 10 characters or more')
 const stopReminders = startReminders(app.notifier)
+const stopBackups = startBackups({ db, dir: env.BACKUP_DIR?.trim() || path.resolve(import.meta.dirname, '../backups'), report: app.report })
 console.log(`Rafeeq is running on http://localhost:${port}`)
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { stopReminders(); await app.close(); await app.settled(); await db.close(); process.exit(0) })
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { stopReminders(); await app.close(); await stopBackups(); await app.settled(); await db.close(); process.exit(0) })

@@ -1,3 +1,5 @@
+import { TZ } from './util.js'
+
 /** Weeks start on Saturday. */
 export const weekOf = (day) => {
   const d = new Date(day)
@@ -12,7 +14,7 @@ export const POINTS = `(t.to_page - t.from_page + 1) * case t.kind when 'hifz' t
 /** SQL: people $1 competes with, both having agreed, and since when. */
 export const PAIRS = `(select a.rival_id, greatest(a.created_at, b.created_at) as since from rivals a join rivals b on b.user_id = a.rival_id and b.rival_id = a.user_id where a.user_id = $1)`
 /** SQL: only work done since they agreed counts. */
-export const COUNTS = `d.day >= (r.since at time zone 'UTC')::date`
+export const COUNTS = `d.day >= (r.since at time zone '${TZ}')::date`
 
 /** SQL: the score between $1 and each rival in week $2. */
 export const SCORES = `select u.id, u.name, coalesce(sum(${POINTS}) filter (where t.user_id = $1), 0)::int as mine, coalesce(sum(${POINTS}) filter (where t.user_id = u.id), 0)::int as theirs

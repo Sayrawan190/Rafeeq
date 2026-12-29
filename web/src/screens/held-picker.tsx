@@ -40,7 +40,7 @@ function HeldPicker({ onDone, skip }: { onDone?: () => void; skip?: string }) {
   }
   return (
     <>
-      <label className="field search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث باسم السورة او رقمها" aria-label="بحث" /></label>
+      <label className="field search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث باسم السورة أو رقمها" aria-label="بحث" /></label>
       <Select label="الجزء" value={juz} onChange={setJuz} options={Array.from({ length: 31 }, (_, i) => ({ value: i, label: i ? `السور التي تبدأ في الجزء ${i}` : 'كل الأجزاء' }))} />
       <ElasticList className="pick-list" key={`${juz} ${query}`}>
         {list.length > 1 && <div className="pick all"><label><input type="checkbox" checked={all} onChange={() => edit((m) => { for (const s of list) if (all) m.delete(s.n); else if (!m.has(s.n)) m.set(s.n, null) })} /><b>تحديد الكل</b></label><small>{list.length}</small></div>}
